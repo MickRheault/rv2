@@ -28,14 +28,62 @@ This guide explains how to set up Google Analytics 4 tracking for the RideVault 
 - ✅ **Cookie consent** - GDPR-compliant consent banner
 - ✅ **Privacy controls** - Users can opt-out of analytics
 
-### Custom Events
-The following events are automatically tracked when users interact with your site:
+### Curated Shop Referral & Map Events (#258)
+
+Outbound shop contact actions on bike listings (`MotorcycleDetails`), shop pages (`ShopDetails`), and shop cards (`ShopCard` across search, country, and city grids) are measured with two explicit, consent-gated custom events:
+
+| Event | When Emitted | Custom Parameters |
+|-------|--------------|-------------------|
+| `shop_referral_click` | Opted-in click / keyboard `Enter` / middle-click on an outbound contact link (`phone`, `website`, `messaging`, `social`, `email`) | `shop_id`, `referral_channel`, `destination_platform`, `surface`, `placement`, `listing_id` (bike listings only) |
+| `shop_map_click` | Opted-in activation of Google Maps / Apple Maps or Directions links (kept separate from Referral Clicks) | `shop_id`, `map_action` (`open_map` \| `directions`), `destination_platform`, `surface`, `placement`, `listing_id` (if applicable) |
+
+**Privacy & attribution rules:**
+- **Stable shop attribution:** Every event credits the `shop_id` of the rental shop listing represented by the link — even when multiple branches share a phone number or domain.
+- **Destination-based classification:** Channels (`phone`, `website`, `messaging`, `social`, `email`) and map links are classified by actual destination URL/scheme (e.g. `wa.me` → `messaging`/`whatsapp`, `facebook.com` → `social`/`facebook`, `maps.app.goo.gl` → `shop_map_click`), never by database column name or button label.
+- **No raw contact details:** Custom event parameters never include raw phone numbers, email addresses, chat text, addresses, coordinates, or raw destination URLs.
+- **Internal links excluded:** Opening `View Shop Details`, `View Details`, or `Browse Bikes` navigates internally and never emits a referral event.
+- **Consent & resilience:** No event is emitted before opt-in, after decline, or after mid-session revocation (re-open via **Cookie Preferences** in the footer, which sets `window['ga-disable-<ID>'] = true` and sends `gtag('consent', 'update', { analytics_storage: 'denied' })`). Decline, revocation, blocked scripts, or `gtag` errors never block native navigation, dialers, or keyboard activation.
+
+#### Required GA4 Custom Dimensions
+Register these event-scoped custom dimensions in **GA4 Admin → Data display → Custom definitions**:
+- `shop_id`
+- `referral_channel`
+- `destination_platform`
+- `surface`
+- `placement`
+- `listing_id`
+- `map_action`
+
+#### Enhanced Measurement Verification
+Before relying on GA4 privacy guarantees, check **GA4 Admin → Data streams → Web stream → Enhanced measurement → Outbound clicks**:
+- Generic GA4 `click` events can capture `link_url` values (which may contain `tel:` numbers or WhatsApp links) and include non-referral outbound links.
+- Either disable automatic **Outbound clicks** or ensure all referral reports filter strictly to `Event name = shop_referral_click` and never mix generic `click` or `shop_map_click` events into curated referral totals.
+
+#### Reporting Referral Clicks & Referring Sessions
+Refer to these metrics as **Referral Clicks** and **Referring Sessions** (not leads, bookings, or revenue):
+1. Create a GA4 **Free-form Exploration** filtered to `Event name` **exactly matches** `shop_referral_click`.
+2. Add Metrics:
+   - `Event count` → **Referral Clicks** (raw volume)
+   - `Sessions` → **Referring Sessions** (distinct GA4 sessions — GA4-derived only, no local session ID)
+3. Add Row dimension `shop_id` (and optionally `referral_channel` or `surface`).
+4. **Sitewide vs per-shop Referring Sessions:** Read the GA4 **Summary/Total** row (or run a sitewide unfiltered-by-shop card) for sitewide Referring Sessions. **Never sum per-shop Referring Sessions into the sitewide total**: a single session clicking Shop A (Website + Phone) and Shop B (Website) produces **3** Referral Clicks, **1** sitewide Referring Session, **1** Referring Session for Shop A, and **1** Referring Session for Shop B.
+5. If GA4 standard/Exploration reporting encounters thresholding or high-cardinality `(other)` rows for per-shop grouping, evaluate a GA4 BigQuery export (using `lib/analytics/referral-metrics.ts` semantics) rather than approximating via summed shop totals.
+
+#### Staging & DebugView Validation Checklist
+1. **Opted-in activation:** Accept cookies in staging with GA4 DebugView enabled; activate Phone, Website, WhatsApp/messaging, Facebook/social, and Maps/Directions across bike listing, shop page, and shop cards (mouse click, keyboard `Enter`, middle-click, and mobile click-to-call).
+2. **Verify payload:** Confirm exactly one `shop_referral_click` per contact activation with expected `shop_id`, `referral_channel`, `destination_platform`, `surface`, `placement`, and `listing_id` (bike listing only), and zero raw phone/URL/email values. Confirm Maps/Directions emit `shop_map_click` only.
+3. **Shared contact branches:** Trigger links on two shop listings sharing a phone or website and verify each credits its own `shop_id`.
+4. **Internal navigation:** Click `View Shop Details` / `Browse Bikes` and confirm no `shop_referral_click` is emitted.
+5. **Decline & revocation:** Decline cookies, or accept then revoke via footer **Cookie Preferences**; confirm native links still open normally and zero new GA4 referral events appear in DebugView.
+6. **Collector failure:** Block `googletagmanager.com` in DevTools Network; confirm all links still open normally.
+
+### Legacy Predefined Events
+Other predefined helpers remain available in `lib/analytics/gtag.ts`:
 
 | Event | Description | Custom Parameters |
 |-------|-------------|-------------------|
 | `search` | User searches for motorcycles | `search_term`, `filters_applied` |
 | `view_item` | User views motorcycle/shop details | `item_id`, `item_name`, `item_category` |
-| `contact_shop` | User contacts a rental shop | `shop_id`, `contact_method` |
 | `filter_applied` | User applies search filters | `filter_type`, `filter_value` |
 | `location_search` | User searches by location | `search_location` |
 | `add_to_favorites` | User adds item to favorites | `content_type`, `item_id` |

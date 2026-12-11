@@ -1,5 +1,6 @@
 import Link from 'next/link'
 import Image from 'next/image'
+import CookiePreferencesButton from '@/components/analytics/CookiePreferencesButton'
 
 export default function Footer() {
   const footerLinks = {
@@ -122,6 +123,7 @@ export default function Footer() {
               <Link href="/cookies" className="text-gray-500 text-sm hover:text-blue-600 transition-colors">
                 Cookies
               </Link>
+              <CookiePreferencesButton />
             </div>
           </div>
         </div>
