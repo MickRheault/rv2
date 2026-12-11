@@ -145,6 +145,41 @@ Consider adding custom dimensions for:
 - Geographic regions
 - Device preferences
 
+## 🔗 Shop Referral & Map Event Setup
+
+### Event Parameters
+Outbound shop referral and map interactions emit two custom GA4 events:
+
+| Event | Channels (`channel`) | Parameters |
+|-------|----------------------|------------|
+| `shop_referral_click` | `website`, `phone`, `social`, `messaging` | `shop_id`, `channel`, `surface`, `placement`, optional `motorcycle_id` |
+| `shop_map_click` | `map`, `directions` | `shop_id`, `channel`, `surface`, `placement`, optional `motorcycle_id` |
+
+- `surface`: `shop_detail`, `motorcycle_detail`, `search_results`, `country_page`, `city_page`, `shop_list`
+- `placement`: `header_cta`, `contact_card`, `shop_card`, `location_map`
+
+### Registering Custom Dimensions in GA4
+Register event-scoped custom dimensions in **Admin → Custom definitions** for:
+- `shop_id`
+- `channel`
+- `surface`
+- `placement`
+- `motorcycle_id`
+
+### Opt-In & Test GA4 DebugView Verification
+1. Use a dedicated non-production/test GA4 property (`NEXT_PUBLIC_GA4_TRACKING_ID`).
+2. Confirm no referral/map events fire before analytics consent is granted, and confirm events stop after consent is revoked.
+3. Opt in via the cookie banner, trigger referral and map clicks with GA4 DebugView enabled, and inspect the incoming event names and parameters in DebugView.
+4. Note: local test fixtures and browser `gtag` calls only verify client-side dispatch; they do not prove end-to-end GA4 ingestion or report correctness—verify processed reports directly in the test GA4 property.
+
+### Enhanced Measurement Auto-Click Privacy Review
+- Review GA4 **Enhanced Measurement → Outbound clicks** settings on the web stream.
+- Confirm that automatic `click` events do not capture sensitive query strings or PII in `link_url`/`link_text`, and account for potential overlap with `shop_referral_click` / `shop_map_click` when building reports.
+
+### Non-Additive Session Reporting Verification
+- Session metrics (e.g., Sessions, Engaged sessions) are **non-additive** across event-parameter breakdowns (`shop_id`, `channel`, `surface`, `placement`) because a single session can trigger multiple channels or shops.
+- Do not sum per-row session counts manually; verify deduplicated totals using GA4's summary/total rows or dedicated Explorations.
+
 ## 🔗 Useful Links
 
 - [Google Analytics 4 Documentation](https://developers.google.com/analytics/devguides/collection/ga4)

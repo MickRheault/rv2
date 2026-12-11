@@ -57,6 +57,7 @@ export default function CityShopsGrid({
               key={shop.id}
               shop={shop}
               premium={shop.premium}
+              trackingSurface="city_page"
             />
           ))}
         </div>

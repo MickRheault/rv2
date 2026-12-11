@@ -1,8 +1,14 @@
 'use client'
 
-import { useEffect, useRef, useState, useCallback } from 'react'
+import { useEffect, useRef, useState, useCallback, type MouseEvent } from 'react'
 import { MapPinIcon, ArrowTopRightOnSquareIcon } from '@heroicons/react/24/outline'
-import { Button } from '@/components/ui'
+import { getButtonClassName } from '@/components/ui/Button'
+import {
+  trackShopMapClick,
+  type MapChannel,
+  type ReferralPlacement,
+  type ReferralSurface,
+} from '@/lib/analytics/referrals'
 
 interface GoogleMapProps {
   latitude?: number | null
@@ -11,7 +17,26 @@ interface GoogleMapProps {
   address: string
   googleMapsUrl?: string | null
   placeId?: string | null
+  shopId?: string | null
+  surface?: ReferralSurface
+  placement?: ReferralPlacement
+  motorcycleId?: string | null
   className?: string
+}
+
+function getSafeExternalUrl(rawUrl: string | null | undefined): string | null {
+  if (!rawUrl) return null
+  const trimmed = rawUrl.trim()
+  if (!trimmed) return null
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.href
+    }
+    return null
+  } catch {
+    return null
+  }
 }
 
 export default function GoogleMap({
@@ -21,6 +46,10 @@ export default function GoogleMap({
   address,
   googleMapsUrl,
   placeId,
+  shopId,
+  surface = 'shop_detail',
+  placement = 'location_map',
+  motorcycleId,
   className = ''
 }: GoogleMapProps) {
   const mapRef = useRef<HTMLDivElement>(null)
@@ -82,8 +111,9 @@ export default function GoogleMap({
 
   // Generate Google Maps URL for external link
   const getGoogleMapsLink = () => {
-    if (googleMapsUrl) {
-      return googleMapsUrl
+    const safeCustomUrl = getSafeExternalUrl(googleMapsUrl)
+    if (safeCustomUrl) {
+      return safeCustomUrl
     }
     
     if (hasCoordinates) {
@@ -94,6 +124,33 @@ export default function GoogleMap({
     const encodedAddress = encodeURIComponent(`${shopName} ${address}`)
     return `https://www.google.com/maps/search/${encodedAddress}`
   }
+
+  const directionsUrl = hasCoordinates
+    ? `https://www.google.com/maps/dir/?api=1&destination=${latitude},${longitude}`
+    : null
+
+  const createMapLinkHandlers = (channel: MapChannel) => ({
+    onClick: () => {
+      trackShopMapClick({
+        shopId,
+        channel,
+        surface,
+        placement,
+        motorcycleId,
+      })
+    },
+    onAuxClick: (e: MouseEvent<HTMLAnchorElement>) => {
+      if (e.button === 1) {
+        trackShopMapClick({
+          shopId,
+          channel,
+          surface,
+          placement,
+          motorcycleId,
+        })
+      }
+    },
+  })
 
   if (!hasCoordinates && !address) {
     return (
@@ -144,27 +201,29 @@ export default function GoogleMap({
         </div>
 
         <div className="flex flex-col sm:flex-row gap-2">
-          <Button 
-            variant="primary" 
-            className="flex items-center gap-2"
-            onClick={() => window.open(getGoogleMapsLink(), '_blank')}
+          <a
+            href={getGoogleMapsLink()}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={getButtonClassName({ variant: 'primary', className: 'gap-2' })}
+            {...createMapLinkHandlers('map')}
           >
             <MapPinIcon className="w-4 h-4" />
             View on Google Maps
             <ArrowTopRightOnSquareIcon className="w-4 h-4" />
-          </Button>
+          </a>
           
-          {hasCoordinates && (
-            <Button 
-              variant="outline" 
-              className="flex items-center gap-2"
-              onClick={() => {
-                const url = `https://www.google.com/maps/dir/?api=1&destination=${latitude},${longitude}`
-                window.open(url, '_blank')
-              }}
+          {directionsUrl && (
+            <a
+              href={directionsUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={getButtonClassName({ variant: 'outline', className: 'gap-2' })}
+              {...createMapLinkHandlers('directions')}
             >
               Get Directions
-            </Button>
+              <ArrowTopRightOnSquareIcon className="w-4 h-4" />
+            </a>
           )}
         </div>
       </div>

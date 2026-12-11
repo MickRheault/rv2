@@ -1,21 +1,69 @@
+import { hasUserConsented, isAnalyticsAllowed } from './consent';
+
 // Google Analytics 4 configuration and utilities
 export const GA_TRACKING_ID = process.env.NEXT_PUBLIC_GA4_TRACKING_ID;
 
-// Check if GA4 is enabled (has tracking ID and not placeholder)
-export const isGAEnabled = GA_TRACKING_ID && GA_TRACKING_ID !== 'G-PLACEHOLDER123';
+export const getGATrackingId = (): string | undefined => {
+  const id = process.env.NEXT_PUBLIC_GA4_TRACKING_ID?.trim();
+  return id || undefined;
+};
+
+// Check if GA4 is configured at runtime (has tracking ID and not placeholder)
+export const isGA4Configured = (): boolean => {
+  const id = getGATrackingId();
+  return Boolean(id && id !== 'G-PLACEHOLDER123');
+};
+
+// Check if GA4 is enabled (kept for backwards compatibility)
+export const isGAEnabled = isGA4Configured();
+
+// Check analytics consent, GA4 configuration, opt-out flag, and live gtag readiness on every call
+export const canDispatchGAEvent = (): boolean => {
+  if (typeof window === 'undefined') return false;
+
+  const trackingId = getGATrackingId();
+  if (!trackingId || trackingId === 'G-PLACEHOLDER123') return false;
+
+  if (!hasUserConsented() || !isAnalyticsAllowed()) return false;
+
+  const win = window as unknown as Record<string, unknown>;
+  if (win[`ga-disable-${trackingId}`] === true) return false;
+
+  return typeof win.gtag === 'function';
+};
+
+// Safely dispatch a raw GA4 event without delaying navigation or throwing on analytics errors
+export const dispatchGAEvent = (
+  eventName: string,
+  params: Record<string, string | number | boolean>
+): boolean => {
+  if (!canDispatchGAEvent()) return false;
+
+  try {
+    const gtagFn = (window as unknown as { gtag: (...args: unknown[]) => void }).gtag;
+    gtagFn('event', eventName, params);
+    return true;
+  } catch {
+    return false;
+  }
+};
 
 // Initialize Google Analytics
 export const gtag = (...args: any[]) => {
-  if (typeof window !== 'undefined' && (window as any).gtag) {
+  if (!canDispatchGAEvent()) return;
+  try {
     (window as any).gtag(...args);
+  } catch {
+    // Never let analytics errors interfere with user interaction
   }
 };
 
 // Page view tracking
 export const pageview = (url: string) => {
-  if (!isGAEnabled) return;
-  
-  gtag('config', GA_TRACKING_ID, {
+  const trackingId = getGATrackingId();
+  if (!trackingId || !canDispatchGAEvent()) return;
+
+  gtag('config', trackingId, {
     page_location: url,
   });
 };
@@ -34,7 +82,7 @@ export const event = ({
   value?: number;
   custom_parameters?: Record<string, any>;
 }) => {
-  if (!isGAEnabled) return;
+  if (!canDispatchGAEvent()) return;
 
   gtag('event', action, {
     event_category: category,
