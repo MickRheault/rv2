@@ -323,6 +323,7 @@ export default function SearchResults({
                   shop={shop}
                   compact={viewMode === 'list'}
                   premium={shop.premium}
+                  trackingSurface="search_results"
                 />
               ))}
             </div>

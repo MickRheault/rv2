@@ -3,27 +3,33 @@
 import { useEffect, useState } from 'react';
 import { GoogleAnalytics as GA } from '@next/third-parties/google';
 import { isAnalyticsAllowed, hasUserConsented } from '@/lib/analytics/consent';
-import { GA_TRACKING_ID, isGAEnabled } from '@/lib/analytics/gtag';
+import { getGATrackingId, isGA4Configured } from '@/lib/analytics/gtag';
 
 export default function GoogleAnalytics() {
   const [shouldLoadGA, setShouldLoadGA] = useState(false);
 
   useEffect(() => {
-    // Function to check consent and update GA loading state
+    // Function to check consent and update GA loading state + opt-out flag
     const checkConsent = () => {
-      if (!isGAEnabled) {
+      const trackingId = getGATrackingId();
+      if (!isGA4Configured() || !trackingId) {
         setShouldLoadGA(false);
         return;
       }
 
-      // If user hasn't consented yet, don't load GA
+      const win = window as unknown as Record<string, unknown>;
+
+      // If user hasn't consented yet, don't load GA and keep GA disabled
       if (!hasUserConsented()) {
+        win[`ga-disable-${trackingId}`] = true;
         setShouldLoadGA(false);
         return;
       }
 
-      // If user has consented and allows analytics, load GA
-      setShouldLoadGA(isAnalyticsAllowed());
+      // Toggle official GA opt-out flag immediately on grant or revocation
+      const allowed = isAnalyticsAllowed();
+      win[`ga-disable-${trackingId}`] = !allowed;
+      setShouldLoadGA(allowed);
     };
 
     // Check consent on mount
@@ -41,14 +47,16 @@ export default function GoogleAnalytics() {
     };
   }, []);
 
-  // Don't render anything if GA is not enabled or consent not given
-  if (!isGAEnabled || !shouldLoadGA) {
+  const trackingId = getGATrackingId();
+
+  // Don't render anything if GA is not configured or consent not given
+  if (!isGA4Configured() || !trackingId || !shouldLoadGA) {
     return null;
   }
 
   return (
     <GA 
-      gaId={GA_TRACKING_ID!} 
+      gaId={trackingId}
       dataLayerName="dataLayer"
     />
   );
@@ -60,7 +68,7 @@ export function useAnalytics() {
 
   useEffect(() => {
     const checkTrackingPermission = () => {
-      const canTrackAnalytics = Boolean(isGAEnabled && hasUserConsented() && isAnalyticsAllowed());
+      const canTrackAnalytics = Boolean(isGA4Configured() && hasUserConsented() && isAnalyticsAllowed());
       setCanTrack(canTrackAnalytics);
     };
 

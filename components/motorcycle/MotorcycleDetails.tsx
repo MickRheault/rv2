@@ -9,17 +9,23 @@ import {
   ShieldCheckIcon,
   PhoneIcon,
   GlobeAltIcon,
+  ChatBubbleLeftRightIcon,
   ArrowTopRightOnSquareIcon,
   DocumentTextIcon,
   CurrencyDollarIcon
 } from '@heroicons/react/24/outline'
 import { StarIcon as StarSolid } from '@heroicons/react/24/solid'
-import { Card, CardHeader, CardTitle, CardContent, Badge, Button } from '@/components/ui'
+import { Card, CardHeader, CardTitle, CardContent, Badge, Button, getButtonClassName } from '@/components/ui'
 import { FlagButton } from '@/components/common/FlagButton'
 import { MotorcycleWithDetails } from '@/services/motorcycles'
 import { isMotorcycleAvailable } from '@/services/shops'
 import { getShopUrl } from '@/lib/utils/urls'
 import { formatMotorcycleYear } from '@/lib/utils'
+import {
+  classifyShopLink,
+  classifyShopPhone,
+  createShopLinkActivationHandlers,
+} from '@/lib/analytics/referrals'
 import {
   formatBillingIncrementPhrase,
   formatCalendarEligibilityLabel,
@@ -151,6 +157,10 @@ export default function MotorcycleDetails({
     ? ` (${formatCalendarEligibilityLabel(headlineOffer.calendarEligibility, 'short')})`
     : ''
   const fallbackCurrency = rental_rate_currency || headlineOffer?.currency || null
+  const shopId = rental_shops?.id || motorcycle.shop_id || null
+  const shopWebsiteLink = classifyShopLink(rental_shops?.website)
+  const shopPhoneLink = classifyShopPhone(rental_shops?.phone)
+  const hasShopOutboundCta = Boolean(shopWebsiteLink || shopPhoneLink)
 
   return (
     <div className="space-y-6">
@@ -472,41 +482,74 @@ export default function MotorcycleDetails({
                 </div>
               )}
 
-              <div className="space-y-2">
-                {rental_shops?.phone && (
-                  <div className="flex items-center gap-2 text-sm">
-                    <PhoneIcon className="w-4 h-4 text-gray-500" />
-                    <a href={`tel:${rental_shops.phone}`} className="text-blue-600 hover:underline">
-                      {rental_shops.phone}
-                    </a>
-                  </div>
-                )}
-                {rental_shops?.website && (
-                  <div className="flex items-center gap-2 text-sm">
-                    <GlobeAltIcon className="w-4 h-4 text-gray-500" />
+              {hasShopOutboundCta && (
+                <div className="pt-2 space-y-2.5">
+                  {shopWebsiteLink && (
                     <a
-                      href={rental_shops.website}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-blue-600 hover:underline flex items-center gap-1"
+                      href={shopWebsiteLink.href}
+                      target={shopWebsiteLink.isExternal ? '_blank' : undefined}
+                      rel={shopWebsiteLink.isExternal ? 'noopener noreferrer' : undefined}
+                      className={getButtonClassName({ variant: 'primary', fullWidth: true, className: 'gap-2' })}
+                      {...createShopLinkActivationHandlers({
+                        link: shopWebsiteLink,
+                        shopId,
+                        surface: 'motorcycle_detail',
+                        placement: 'shop_card',
+                        motorcycleId: motorcycle.id,
+                      })}
                     >
-                      Visit Website
-                      <ArrowTopRightOnSquareIcon className="w-3 h-3" />
+                      {shopWebsiteLink.channel === 'messaging' ? (
+                        <ChatBubbleLeftRightIcon className="w-4 h-4 flex-shrink-0" />
+                      ) : shopWebsiteLink.eventName === 'shop_map_click' ? (
+                        <MapPinIcon className="w-4 h-4 flex-shrink-0" />
+                      ) : (
+                        <GlobeAltIcon className="w-4 h-4 flex-shrink-0" />
+                      )}
+                      <span>{shopWebsiteLink.label}</span>
+                      {shopWebsiteLink.isExternal && (
+                        <ArrowTopRightOnSquareIcon className="w-3.5 h-3.5 flex-shrink-0" />
+                      )}
                     </a>
-                  </div>
-                )}
-              </div>
+                  )}
 
-              <div className="pt-4 space-y-2">
-                <Link href={rental_shops ? getShopUrl(rental_shops) : '#'}>
-                  <Button className="w-full">
+                  {shopPhoneLink && (
+                    <a
+                      href={shopPhoneLink.href}
+                      className={getButtonClassName({
+                        variant: shopWebsiteLink ? 'outline' : 'primary',
+                        fullWidth: true,
+                        className: 'gap-2',
+                      })}
+                      {...createShopLinkActivationHandlers({
+                        link: shopPhoneLink,
+                        shopId,
+                        surface: 'motorcycle_detail',
+                        placement: 'shop_card',
+                        motorcycleId: motorcycle.id,
+                      })}
+                    >
+                      <PhoneIcon className="w-4 h-4 flex-shrink-0" />
+                      <span>Call {shopPhoneLink.displayLabel}</span>
+                    </a>
+                  )}
+                </div>
+              )}
+
+              {rental_shops && (
+                <div className={hasShopOutboundCta ? 'pt-2 border-t border-gray-100' : 'pt-2'}>
+                  <Link
+                    href={getShopUrl(rental_shops)}
+                    className={getButtonClassName({
+                      variant: 'ghost',
+                      size: 'sm',
+                      fullWidth: true,
+                      className: 'text-gray-600 hover:text-gray-900',
+                    })}
+                  >
                     View Shop Details
-                  </Button>
-                </Link>
-                <Button variant="outline" className="w-full">
-                  Contact Shop
-                </Button>
-              </div>
+                  </Link>
+                </div>
+              )}
             </CardContent>
           </Card>
 

@@ -19,6 +19,12 @@ import Button from '@/components/ui/Button'
 import { ShopWithDetails } from '@/services/shops'
 import { PremiumTier, PremiumStatus, PremiumFeatureConfig } from '@/types/premium-listings'
 import { getShopUrl } from '@/lib/utils/urls'
+import {
+  classifyShopLink,
+  classifyShopPhone,
+  createShopLinkActivationHandlers,
+  type ReferralSurface,
+} from '@/lib/analytics/referrals'
 
 interface ShopCardProps {
   shop: ShopWithDetails
@@ -28,6 +34,7 @@ interface ShopCardProps {
   onFavoriteToggle?: (shopId: string, isFavorited: boolean) => void
   isFavorited?: boolean
   premium?: PremiumFeatureConfig
+  trackingSurface?: ReferralSurface
   className?: string
 }
 
@@ -39,6 +46,7 @@ export default function ShopCard({
   onFavoriteToggle,
   isFavorited = false,
   premium,
+  trackingSurface = 'shop_list',
   className 
 }: ShopCardProps) {
   const [showAllInclusions, setShowAllInclusions] = useState(false)
@@ -61,6 +69,9 @@ export default function ShopCard({
   // Premium status
   const isPremium = premium?.isPremium ?? false
   const premiumType = premium?.premiumType ?? 'gold'
+
+  const phoneLink = classifyShopPhone(shop.phone)
+  const websiteLink = classifyShopLink(shop.website)
   
 
 
@@ -253,30 +264,42 @@ export default function ShopCard({
 
           {/* Contact information */}
           <div className="space-y-1">
-            {shop.phone && (
+            {phoneLink && (
               <div className="flex items-center space-x-2 text-sm text-gray-600">
                 <PhoneIcon className="w-4 h-4" />
                 <a 
-                  href={`tel:${shop.phone}`}
+                  href={phoneLink.href}
                   className="hover:text-blue-600 transition-colors"
-                  onClick={(e) => e.stopPropagation()}
+                  {...createShopLinkActivationHandlers({
+                    link: phoneLink,
+                    shopId: shop.id,
+                    surface: trackingSurface,
+                    placement: 'shop_card',
+                    stopPropagation: true,
+                  })}
                 >
-                  {shop.phone}
+                  {phoneLink.displayLabel}
                 </a>
               </div>
             )}
             
-            {shop.website && (
+            {websiteLink && (
               <div className="flex items-center space-x-2 text-sm text-gray-600">
                 <GlobeAltIcon className="w-4 h-4" />
                 <a 
-                  href={shop.website}
-                  target="_blank"
-                  rel="noopener noreferrer"
+                  href={websiteLink.href}
+                  target={websiteLink.isExternal ? '_blank' : undefined}
+                  rel={websiteLink.isExternal ? 'noopener noreferrer' : undefined}
                   className="hover:text-blue-600 transition-colors truncate"
-                  onClick={(e) => e.stopPropagation()}
+                  {...createShopLinkActivationHandlers({
+                    link: websiteLink,
+                    shopId: shop.id,
+                    surface: trackingSurface,
+                    placement: 'shop_card',
+                    stopPropagation: true,
+                  })}
                 >
-                  {shop.website.replace(/^https?:\/\//, '')}
+                  {websiteLink.displayLabel}
                 </a>
               </div>
             )}

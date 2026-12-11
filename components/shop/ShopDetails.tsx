@@ -7,6 +7,7 @@ import {
   MapPinIcon,
   PhoneIcon,
   GlobeAltIcon,
+  ChatBubbleLeftRightIcon,
   ArrowTopRightOnSquareIcon,
   CheckIcon,
   TruckIcon,
@@ -15,13 +16,18 @@ import {
   DocumentTextIcon
 } from '@heroicons/react/24/outline'
 import { StarIcon as StarSolid } from '@heroicons/react/24/solid'
-import { Card, CardHeader, CardTitle, CardContent, Badge, Button } from '@/components/ui'
+import { Card, CardHeader, CardTitle, CardContent, Badge, getButtonClassName } from '@/components/ui'
 import MotorcycleTable from '@/components/motorcycle/MotorcycleTable'
 import { ShopWithMotorcycles } from '@/services/shops'
 import MotorcycleCard from '@/components/motorcycle/MotorcycleCard'
 import GoogleMap from './GoogleMap'
 import { PremiumFeatureConfig } from '@/types/premium-listings'
 import { formatCurrency, formatEngineCapacity } from '@/lib/utils'
+import {
+  classifyShopLink,
+  classifyShopPhone,
+  createShopLinkActivationHandlers,
+} from '@/lib/analytics/referrals'
 
 interface ShopDetailsProps {
   shop: ShopWithMotorcycles
@@ -50,6 +56,18 @@ export default function ShopDetails({ shop, premium }: ShopDetailsProps) {
     rental_shop_conditions,
     motorcycle_rentals
   } = shop
+
+  const phoneLink = classifyShopPhone(phone)
+  const websiteLink = classifyShopLink(website)
+
+  const websiteContactHeading =
+    websiteLink?.channel === 'messaging'
+      ? 'Messaging'
+      : websiteLink?.channel === 'social'
+      ? 'Social'
+      : websiteLink?.eventName === 'shop_map_click'
+      ? 'Google Maps'
+      : 'Website'
 
   const formatLocation = () => {
     if (!cities) return full_address
@@ -127,28 +145,45 @@ export default function ShopDetails({ shop, premium }: ShopDetailsProps) {
           </div>
 
           {/* Contact Actions */}
-          <div className="lg:min-w-[240px] space-y-4">
-            {phone && (
-              <a href={`tel:${phone}`} className="w-full">
-                <Button variant="primary" className="w-full flex items-center gap-2">
-                  <PhoneIcon className="w-4 h-4" />
-                  Call Shop
-                </Button>
+          <div className="lg:min-w-[240px] flex flex-col gap-3">
+            {phoneLink && (
+              <a
+                href={phoneLink.href}
+                className={getButtonClassName({ variant: 'primary', fullWidth: true, className: 'gap-2' })}
+                {...createShopLinkActivationHandlers({
+                  link: phoneLink,
+                  shopId: shop.id,
+                  surface: 'shop_detail',
+                  placement: 'header_cta',
+                })}
+              >
+                <PhoneIcon className="w-4 h-4" />
+                {phoneLink.label}
               </a>
             )}
 
-            {website && (
+            {websiteLink && (
               <a
-                href={website}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="w-full"
+                href={websiteLink.href}
+                target={websiteLink.isExternal ? '_blank' : undefined}
+                rel={websiteLink.isExternal ? 'noopener noreferrer' : undefined}
+                className={getButtonClassName({ variant: 'outline', fullWidth: true, className: 'gap-2' })}
+                {...createShopLinkActivationHandlers({
+                  link: websiteLink,
+                  shopId: shop.id,
+                  surface: 'shop_detail',
+                  placement: 'header_cta',
+                })}
               >
-                <Button variant="outline" className="w-full flex items-center gap-2">
+                {websiteLink.channel === 'messaging' ? (
+                  <ChatBubbleLeftRightIcon className="w-4 h-4" />
+                ) : websiteLink.eventName === 'shop_map_click' ? (
+                  <MapPinIcon className="w-4 h-4" />
+                ) : (
                   <GlobeAltIcon className="w-4 h-4" />
-                  Visit Website
-                  <ArrowTopRightOnSquareIcon className="w-3 h-3" />
-                </Button>
+                )}
+                {websiteLink.label}
+                {websiteLink.isExternal && <ArrowTopRightOnSquareIcon className="w-3 h-3" />}
               </a>
             )}
 
@@ -349,6 +384,9 @@ export default function ShopDetails({ shop, premium }: ShopDetailsProps) {
                 address={full_address}
                 googleMapsUrl={google_maps_url}
                 placeId={place_id}
+                shopId={shop.id}
+                surface="shop_detail"
+                placement="location_map"
               />
             </CardContent>
           </Card>
@@ -364,28 +402,40 @@ export default function ShopDetails({ shop, premium }: ShopDetailsProps) {
                 <p className="text-gray-600 text-sm">{full_address}</p>
               </div>
 
-              {phone && (
+              {phoneLink && (
                 <div>
                   <h4 className="font-medium text-gray-900 mb-2">Phone</h4>
                   <a
-                    href={`tel:${phone}`}
+                    href={phoneLink.href}
                     className="text-blue-600 hover:underline text-sm"
+                    {...createShopLinkActivationHandlers({
+                      link: phoneLink,
+                      shopId: shop.id,
+                      surface: 'shop_detail',
+                      placement: 'contact_card',
+                    })}
                   >
-                    {phone}
+                    {phoneLink.displayLabel}
                   </a>
                 </div>
               )}
 
-              {website && (
+              {websiteLink && (
                 <div>
-                  <h4 className="font-medium text-gray-900 mb-2">Website</h4>
+                  <h4 className="font-medium text-gray-900 mb-2">{websiteContactHeading}</h4>
                   <a
-                    href={website}
-                    target="_blank"
-                    rel="noopener noreferrer"
+                    href={websiteLink.href}
+                    target={websiteLink.isExternal ? '_blank' : undefined}
+                    rel={websiteLink.isExternal ? 'noopener noreferrer' : undefined}
                     className="text-blue-600 hover:underline text-sm break-all"
+                    {...createShopLinkActivationHandlers({
+                      link: websiteLink,
+                      shopId: shop.id,
+                      surface: 'shop_detail',
+                      placement: 'contact_card',
+                    })}
                   >
-                    {website.replace(/^https?:\/\//, '')}
+                    {websiteLink.displayLabel}
                   </a>
                 </div>
               )}
