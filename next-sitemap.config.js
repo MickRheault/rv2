@@ -15,7 +15,8 @@ module.exports = {
     '/search-demo',
     '/auth/*',
     '/_not-found',
-    '/api/*'
+    '/api/*',
+    '/reviews/sitemap.xml'
   ],
   robotsTxtOptions: {
     policies: [
@@ -33,7 +34,7 @@ module.exports = {
       },
     ],
     additionalSitemaps: [
-      // Will be dynamically generated
+      `${(process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000').replace(/\/+$/, '')}/reviews/sitemap.xml`,
     ],
   },
   transform: async (config, path) => {

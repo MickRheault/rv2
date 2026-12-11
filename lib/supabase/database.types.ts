@@ -1419,6 +1419,83 @@ export type Database = {
           },
         ]
       }
+      shop_reviews: {
+        Row: {
+          author_name: string | null
+          author_title: string | null
+          body_markdown: string
+          created_at: string
+          created_by: string | null
+          disclosure_note: string | null
+          disclosure_type: 'independent' | 'discounted' | 'comped' | 'shop_arranged' | 'sponsored' | null
+          first_published_at: string | null
+          id: string
+          photos: Json
+          published_at: string | null
+          review_type: 'visited' | 'rented' | 'guided_tour' | null
+          shop_id: string
+          slug: string
+          status: 'draft' | 'published'
+          title: string
+          updated_at: string
+          updated_by: string | null
+          verdict: string | null
+          visit_date: string | null
+        }
+        Insert: {
+          author_name?: string | null
+          author_title?: string | null
+          body_markdown?: string
+          created_at?: string
+          created_by?: string | null
+          disclosure_note?: string | null
+          disclosure_type?: 'independent' | 'discounted' | 'comped' | 'shop_arranged' | 'sponsored' | null
+          first_published_at?: string | null
+          id?: string
+          photos?: Json
+          published_at?: string | null
+          review_type?: 'visited' | 'rented' | 'guided_tour' | null
+          shop_id: string
+          slug: string
+          status?: 'draft' | 'published'
+          title?: string
+          updated_at?: string
+          updated_by?: string | null
+          verdict?: string | null
+          visit_date?: string | null
+        }
+        Update: {
+          author_name?: string | null
+          author_title?: string | null
+          body_markdown?: string
+          created_at?: string
+          created_by?: string | null
+          disclosure_note?: string | null
+          disclosure_type?: 'independent' | 'discounted' | 'comped' | 'shop_arranged' | 'sponsored' | null
+          first_published_at?: string | null
+          id?: string
+          photos?: Json
+          published_at?: string | null
+          review_type?: 'visited' | 'rented' | 'guided_tour' | null
+          shop_id?: string
+          slug?: string
+          status?: 'draft' | 'published'
+          title?: string
+          updated_at?: string
+          updated_by?: string | null
+          verdict?: string | null
+          visit_date?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "shop_reviews_shop_id_fkey"
+            columns: ["shop_id"]
+            isOneToOne: false
+            referencedRelation: "rental_shops"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       reconciliation_reports: {
         Row: {
           agent_run_id: string

@@ -18,6 +18,8 @@ import { StarIcon as StarSolid } from '@heroicons/react/24/solid'
 import { Card, CardHeader, CardTitle, CardContent, Badge, Button } from '@/components/ui'
 import MotorcycleTable from '@/components/motorcycle/MotorcycleTable'
 import { ShopWithMotorcycles } from '@/services/shops'
+import type { PublicShopReviewTeaser } from '@/services/shop-reviews'
+import ShopReviewTeaser from '@/components/reviews/ShopReviewTeaser'
 import MotorcycleCard from '@/components/motorcycle/MotorcycleCard'
 import GoogleMap from './GoogleMap'
 import { PremiumFeatureConfig } from '@/types/premium-listings'
@@ -26,9 +28,10 @@ import { formatCurrency, formatEngineCapacity } from '@/lib/utils'
 interface ShopDetailsProps {
   shop: ShopWithMotorcycles
   premium?: PremiumFeatureConfig
+  shopReviews?: PublicShopReviewTeaser[]
 }
 
-export default function ShopDetails({ shop, premium }: ShopDetailsProps) {
+export default function ShopDetails({ shop, premium, shopReviews = [] }: ShopDetailsProps) {
   const router = useRouter()
   const {
     provider_name,
@@ -155,6 +158,12 @@ export default function ShopDetails({ shop, premium }: ShopDetailsProps) {
             {/* Removed Share Shop per UI cleanup */}
           </div>
         </div>
+        {/* GMR Editorial Reviews Teaser (only shown when published reviews exist) */}
+        {shopReviews.length > 0 && (
+          <div className="mt-6">
+            <ShopReviewTeaser reviews={shopReviews} />
+          </div>
+        )}
         {/* Available Motorcycles */}
         <MotorcycleTable motorcycles={motorcycle_rentals} />
       </div>

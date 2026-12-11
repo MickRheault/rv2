@@ -832,22 +832,86 @@ export function generateBrowsePageSchema(countries: Array<{
         }
       }),
     },
-    breadcrumb: {
-        '@type': 'BreadcrumbList',
-        itemListElement: [
-            {
-                '@type': 'ListItem',
-                position: 1,
-                name: 'Home',
-                item: SITE_CONFIG.url,
-            },
-            {
-                '@type': 'ListItem',
-                position: 2,
-                name: 'Browse Locations',
-                item: `${SITE_CONFIG.url}/browse`,
-            }
-        ]
-    }
+        breadcrumb: {
+            '@type': 'BreadcrumbList',
+            itemListElement: [
+                {
+                    '@type': 'ListItem',
+                    position: 1,
+                    name: 'Home',
+                    item: SITE_CONFIG.url,
+                },
+                {
+                    '@type': 'ListItem',
+                    position: 2,
+                    name: 'Browse Locations',
+                    item: `${SITE_CONFIG.url}/browse`,
+                }
+            ]
+        }
+  };
+}
+
+// Editorial shop review article schema (Article without star rating)
+export function generateShopReviewArticleSchema(review: {
+  slug: string;
+  title: string;
+  verdict?: string | null;
+  authorName?: string | null;
+  publishedAt?: string | null;
+  updatedAt?: string | null;
+  coverImageUrl?: string | null;
+  shop?: {
+    name: string;
+    url: string;
+    city?: string | null;
+    country?: string | null;
+  } | null;
+}) {
+  const url = `${SITE_CONFIG.url}/reviews/${review.slug}`;
+  const authorName = review.authorName?.trim() || SITE_CONFIG.name;
+
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'Article',
+    headline: review.title,
+    ...(review.verdict ? { description: review.verdict } : {}),
+    url,
+    mainEntityOfPage: {
+      '@type': 'WebPage',
+      '@id': url,
+    },
+    ...(review.coverImageUrl ? { image: [review.coverImageUrl] } : {}),
+    ...(review.publishedAt ? { datePublished: review.publishedAt } : {}),
+    ...(review.updatedAt || review.publishedAt
+      ? { dateModified: review.updatedAt || review.publishedAt }
+      : {}),
+    author: {
+      '@type': review.authorName?.trim() ? 'Person' : 'Organization',
+      name: authorName,
+    },
+    publisher: {
+      '@type': 'Organization',
+      name: SITE_CONFIG.name,
+      url: SITE_CONFIG.url,
+    },
+    ...(review.shop
+      ? {
+          about: {
+            '@type': 'LocalBusiness',
+            name: review.shop.name,
+            url: `${SITE_CONFIG.url}${review.shop.url}`,
+            ...(review.shop.city || review.shop.country
+              ? {
+                  address: {
+                    '@type': 'PostalAddress',
+                    ...(review.shop.city ? { addressLocality: review.shop.city } : {}),
+                    ...(review.shop.country ? { addressCountry: review.shop.country } : {}),
+                  },
+                }
+              : {}),
+          },
+        }
+      : {}),
   };
 }
