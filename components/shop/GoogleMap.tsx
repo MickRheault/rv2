@@ -2,9 +2,18 @@
 
 import { useEffect, useRef, useState, useCallback } from 'react'
 import { MapPinIcon, ArrowTopRightOnSquareIcon } from '@heroicons/react/24/outline'
-import { Button } from '@/components/ui'
+import { buttonVariants } from '@/components/ui'
+import {
+  classifyOutboundDestination,
+  isMiddleClickActivation,
+  normalizeOutboundUrl,
+  trackShopMapClick,
+  type ReferralSurface,
+} from '@/lib/analytics/referrals'
 
 interface GoogleMapProps {
+  shopId?: string
+  surface?: ReferralSurface
   latitude?: number | null
   longitude?: number | null
   shopName: string
@@ -15,6 +24,8 @@ interface GoogleMapProps {
 }
 
 export default function GoogleMap({
+  shopId,
+  surface = 'shop_page',
   latitude,
   longitude,
   shopName,
@@ -82,8 +93,9 @@ export default function GoogleMap({
 
   // Generate Google Maps URL for external link
   const getGoogleMapsLink = () => {
-    if (googleMapsUrl) {
-      return googleMapsUrl
+    const safeMapsUrl = normalizeOutboundUrl(googleMapsUrl)
+    if (safeMapsUrl && (safeMapsUrl.startsWith('http://') || safeMapsUrl.startsWith('https://'))) {
+      return safeMapsUrl
     }
     
     if (hasCoordinates) {
@@ -93,6 +105,34 @@ export default function GoogleMap({
     // Fallback to address search
     const encodedAddress = encodeURIComponent(`${shopName} ${address}`)
     return `https://www.google.com/maps/search/${encodedAddress}`
+  }
+
+  const mapsLink = getGoogleMapsLink()
+  const mapsClassification = classifyOutboundDestination(mapsLink)
+  const mapsPlatform =
+    mapsClassification.kind === 'map' ? mapsClassification.platform : 'google_maps'
+  const directionsUrl = hasCoordinates
+    ? `https://www.google.com/maps/dir/?api=1&destination=${latitude},${longitude}`
+    : null
+
+  const handleOpenMapActivation = () => {
+    trackShopMapClick({
+      shopId,
+      mapAction: 'open_map',
+      platform: mapsPlatform,
+      surface,
+      placement: 'map_card',
+    })
+  }
+
+  const handleDirectionsActivation = () => {
+    trackShopMapClick({
+      shopId,
+      mapAction: 'directions',
+      platform: 'google_maps',
+      surface,
+      placement: 'map_card',
+    })
   }
 
   if (!hasCoordinates && !address) {
@@ -144,27 +184,45 @@ export default function GoogleMap({
         </div>
 
         <div className="flex flex-col sm:flex-row gap-2">
-          <Button 
-            variant="primary" 
-            className="flex items-center gap-2"
-            onClick={() => window.open(getGoogleMapsLink(), '_blank')}
+          <a
+            href={mapsLink}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={handleOpenMapActivation}
+            onAuxClick={(e) => {
+              if (isMiddleClickActivation(e)) {
+                handleOpenMapActivation()
+              }
+            }}
+            className={buttonVariants({
+              variant: 'primary',
+              className: 'gap-2',
+            })}
           >
-            <MapPinIcon className="w-4 h-4" />
-            View on Google Maps
-            <ArrowTopRightOnSquareIcon className="w-4 h-4" />
-          </Button>
+            <MapPinIcon className="w-4 h-4 flex-shrink-0" aria-hidden="true" />
+            <span>View on Google Maps</span>
+            <ArrowTopRightOnSquareIcon className="w-4 h-4 flex-shrink-0" aria-hidden="true" />
+          </a>
           
-          {hasCoordinates && (
-            <Button 
-              variant="outline" 
-              className="flex items-center gap-2"
-              onClick={() => {
-                const url = `https://www.google.com/maps/dir/?api=1&destination=${latitude},${longitude}`
-                window.open(url, '_blank')
+          {directionsUrl && (
+            <a
+              href={directionsUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={handleDirectionsActivation}
+              onAuxClick={(e) => {
+                if (isMiddleClickActivation(e)) {
+                  handleDirectionsActivation()
+                }
               }}
+              className={buttonVariants({
+                variant: 'outline',
+                className: 'gap-2',
+              })}
             >
-              Get Directions
-            </Button>
+              <span>Get Directions</span>
+              <ArrowTopRightOnSquareIcon className="w-4 h-4 flex-shrink-0" aria-hidden="true" />
+            </a>
           )}
         </div>
       </div>

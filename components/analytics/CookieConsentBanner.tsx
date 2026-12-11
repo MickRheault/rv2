@@ -33,6 +33,21 @@ export default function CookieConsentBanner() {
     if (existing) {
       setPreferences(existing.preferences);
     }
+
+    // Allow users to reopen preferences at any time to update or revoke consent
+    const handleOpenPreferences = () => {
+      const current = getConsentPreferences();
+      if (current) {
+        setPreferences(current.preferences);
+      }
+      setShowPreferences(true);
+      setShowBanner(true);
+    };
+
+    window.addEventListener('openCookiePreferences', handleOpenPreferences);
+    return () => {
+      window.removeEventListener('openCookiePreferences', handleOpenPreferences);
+    };
   }, []);
 
   const handleAcceptAll = () => {

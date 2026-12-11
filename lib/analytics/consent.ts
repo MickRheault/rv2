@@ -52,7 +52,11 @@ export const setConsentPreferences = (
     timestamp: new Date().toISOString(),
   };
   
-  localStorage.setItem(CONSENT_KEY, JSON.stringify(consentData));
+  try {
+    localStorage.setItem(CONSENT_KEY, JSON.stringify(consentData));
+  } catch {
+    // Ignore storage errors (e.g. private browsing / blocked storage)
+  }
   
   // Trigger custom event for components to react to consent changes
   window.dispatchEvent(new CustomEvent('consentChange', { 
@@ -96,13 +100,28 @@ export const hasUserConsented = (): boolean => {
   return consent !== null && consent.status !== 'pending';
 };
 
+// Check if analytics consent is explicitly granted
+export const isAnalyticsConsentGranted = (): boolean => {
+  return hasUserConsented() && isAnalyticsAllowed();
+};
+
 // Clear all consent data (for testing or reset)
 export const clearConsent = (): void => {
   if (typeof window === 'undefined') return;
-  localStorage.removeItem(CONSENT_KEY);
+  try {
+    localStorage.removeItem(CONSENT_KEY);
+  } catch {
+    // Ignore storage errors
+  }
   window.dispatchEvent(new CustomEvent('consentChange', { 
     detail: null 
   }));
+};
+
+// Re-open the cookie preferences panel so users can review or revoke consent
+export const openCookiePreferences = (): void => {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(new CustomEvent('openCookiePreferences'));
 };
 
 // Check if consent needs to be updated (version change)
