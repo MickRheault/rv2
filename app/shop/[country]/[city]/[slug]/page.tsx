@@ -2,6 +2,7 @@ import { cache } from 'react'
 import { Metadata } from 'next'
 import { notFound } from 'next/navigation'
 import { shopService } from '@/services/shops'
+import { shopReviewsService, type PublicShopReviewTeaser } from '@/services/shop-reviews'
 import { PremiumUtilsService } from '@/services/premium-listings'
 import ShopDetails from '@/components/shop/ShopDetails'
 import { generateMetadata as generateSEOMetadata, generateShopSEO } from '@/lib/seo/config'
@@ -122,6 +123,14 @@ export default async function ShopPage({ params }: ShopPageProps) {
       premium = { isPremium: false }
     }
 
+    // Fetch published GMR editorial reviews for this shop branch
+    let shopReviews: PublicShopReviewTeaser[] = []
+    try {
+      shopReviews = await shopReviewsService.getPublishedReviewsByShopId(shop.id)
+    } catch (error) {
+      console.error('Error fetching shop reviews:', error)
+    }
+
     // Generate structured data for the shop
     const shopSchema = generateRentalShopSchema({
       id: shop.id,
@@ -172,7 +181,7 @@ export default async function ShopPage({ params }: ShopPageProps) {
         ))}
         <div className="min-h-screen bg-gray-50">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-            <ShopDetails shop={shop} premium={premium} />
+            <ShopDetails shop={shop} premium={premium} shopReviews={shopReviews} />
           </div>
         </div>
       </>

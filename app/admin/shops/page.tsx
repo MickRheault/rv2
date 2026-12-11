@@ -17,10 +17,12 @@ import {
   MapPinIcon,
   StarIcon,
   AdjustmentsHorizontalIcon,
-  ArrowLeftIcon
+  ArrowLeftIcon,
+  DocumentTextIcon
 } from '@heroicons/react/24/outline';
 import Link from 'next/link';
 import { Database } from '@/lib/supabase/database.types';
+import type { ShopReviewCountSummary } from '@/services/shop-reviews';
 
 type ShopInsert = Database['public']['Tables']['rental_shops']['Insert'];
 type ShopUpdate = Database['public']['Tables']['rental_shops']['Update'];
@@ -48,6 +50,7 @@ function generateSlug(name: string): string {
 
 function ShopsAdminContent() {
   const [shops, setShops] = useState<ShopWithDetails[]>([]);
+  const [reviewCounts, setReviewCounts] = useState<Record<string, ShopReviewCountSummary>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -127,6 +130,20 @@ function ShopsAdminContent() {
       setShops(result.shops);
       setTotalItems(result.total);
       setTotalPages(Math.ceil(result.total / perPage));
+
+      const ids = result.shops.map((s) => s.id).filter(Boolean);
+      if (ids.length > 0) {
+        fetch(`/api/admin/reviews?countsForShopIds=${encodeURIComponent(ids.join(','))}`)
+          .then((res) => (res.ok ? res.json() : null))
+          .then((data) => {
+            if (data?.counts) setReviewCounts(data.counts);
+          })
+          .catch(() => {
+            // Non-blocking review badge fetch
+          });
+      } else {
+        setReviewCounts({});
+      }
     } catch (error) {
       console.error('Error loading shops:', error);
       setError('Failed to load shops');
@@ -653,6 +670,27 @@ function ShopsAdminContent() {
                           </td>
                           <td className="px-6 py-4 text-right">
                             <div className="flex items-center justify-end gap-2">
+                              <Link
+                                href={`/admin/shops/${shop.id}/reviews`}
+                                title={
+                                  reviewCounts[shop.id]?.total
+                                    ? `Manage reviews (${reviewCounts[shop.id].published} published, ${reviewCounts[shop.id].draft} draft)`
+                                    : 'Write review'
+                                }
+                              >
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  className="inline-flex items-center gap-1 text-blue-700 hover:bg-blue-50"
+                                >
+                                  <DocumentTextIcon className="w-4 h-4" />
+                                  <span className="text-xs font-medium">
+                                    {reviewCounts[shop.id]?.total
+                                      ? `Reviews (${reviewCounts[shop.id].total})`
+                                      : 'Write review'}
+                                  </span>
+                                </Button>
+                              </Link>
                               <Button 
                                 variant="ghost" 
                                 size="sm"

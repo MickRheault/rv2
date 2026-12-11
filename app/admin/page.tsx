@@ -16,7 +16,8 @@ import {
   CheckCircleIcon,
   ClockIcon,
   GlobeAltIcon,
-  SparklesIcon
+  SparklesIcon,
+  DocumentTextIcon
 } from '@heroicons/react/24/outline';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
@@ -104,6 +105,14 @@ function AdminDashboardContent() {
       href: '/admin/flagged-content',
       permission: 'content.moderate',
       color: 'border-red-200 hover:border-red-300'
+    },
+    {
+      name: 'Shop Reviews',
+      description: 'Write, preview, publish, and unpublish GMR shop reviews',
+      icon: DocumentTextIcon,
+      href: '/admin/reviews',
+      permission: 'system.manage',
+      color: 'border-blue-200 hover:border-blue-300'
     },
     {
       name: 'Change Proposals',
