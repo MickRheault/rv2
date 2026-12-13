@@ -24,6 +24,7 @@ import {
   CoverageStatus,
   hasStrictNonDailyOrExtensionOffers,
   hydrateBaselineOffersAndRates,
+  isPriceOnRequestProposalData,
   MAX_PROPOSAL_ITEMS,
   MAX_SHORT_LABEL_LENGTH,
   MAX_TEXT_FIELD_LENGTH,
@@ -1575,12 +1576,20 @@ export class ChangeProposalService {
               extractedProposedCat.normalizedId
             );
           }
-          if (normalizedProposedData.offers !== undefined) {
+          if (
+            normalizedProposedData.offers !== undefined ||
+            normalizedProposedData.pricingMode !== undefined ||
+            normalizedProposedData.pricing_mode !== undefined ||
+            normalizedProposedData.priceOnRequest !== undefined ||
+            normalizedProposedData.price_on_request !== undefined
+          ) {
             normalizedProposedData = validateAndNormalizeProposalMotorcyclePricing(
               normalizedProposedData,
               {
                 itemLabel,
                 required: action === 'add',
+                allowPriceOnRequest: false,
+                action,
                 validationErrorCtor: ProposalItemValidationError,
               }
             );
@@ -2059,12 +2068,14 @@ export class ChangeProposalService {
             );
           }
 
-          // Enforce complete positive pricing (offers or legacy rates) on add and on update whenever supplied
+          // Enforce complete positive pricing (offers or legacy rates) or verified price_on_request intent on add
           normalizedProposedData = validateAndNormalizeProposalMotorcyclePricing(
             normalizedProposedData,
             {
               itemLabel,
               required: action === 'add',
+              allowPriceOnRequest: action === 'add',
+              action,
               validationErrorCtor: ProposalItemValidationError,
             }
           );
@@ -2138,6 +2149,13 @@ export class ChangeProposalService {
       modelName: it.model_name,
       year: it.year,
       yearTo: it.year_to,
+      pricingMode: isPriceOnRequestProposalData(it.proposed_data)
+        ? 'price_on_request'
+        : 'published',
+      priceOnRequest: isPriceOnRequestProposalData(it.proposed_data)
+        ? it.proposed_data?.priceOnRequest ?? null
+        : null,
+      sourceUrl: it.proposed_data?.sourceUrl ?? it.proposed_data?.source_url ?? null,
     }));
 
     const validatedReport = normalizeAndValidateReconciliationReport(
@@ -3832,6 +3850,7 @@ export class ChangeProposalService {
       MotorcycleConditionProposalEntry[] | undefined
     >();
     const validatedOffersByItemId = new Map<string, NormalizedRentalOffer[]>();
+    const priceOnRequestItemIds = new Set<string>();
     const liveBikeSnapshotByItemId = new Map<
       string,
       {
@@ -3867,15 +3886,26 @@ export class ChangeProposalService {
           );
         }
 
-        // Positive pricing, offer & tier syntax revalidation on add / update
+        // Positive pricing, offer & tier syntax revalidation on add / update (plus verified price_on_request on add)
         if (item.action === 'add' || item.action === 'update') {
-          if (isReconciliationProposal || rawProposed.offers !== undefined) {
+          if (
+            isReconciliationProposal ||
+            rawProposed.offers !== undefined ||
+            rawProposed.pricingMode !== undefined ||
+            rawProposed.pricing_mode !== undefined ||
+            rawProposed.priceOnRequest !== undefined ||
+            rawProposed.price_on_request !== undefined
+          ) {
             const normalizedPricing = validateAndNormalizeProposalMotorcyclePricing(rawProposed, {
               itemLabel,
               required: item.action === 'add',
+              allowPriceOnRequest: isReconciliationProposal && item.action === 'add',
+              action: item.action,
               validationErrorCtor: ProposalItemValidationError,
             });
-            if (Array.isArray(normalizedPricing.offers)) {
+            if (isPriceOnRequestProposalData(normalizedPricing)) {
+              priceOnRequestItemIds.add(item.id);
+            } else if (Array.isArray(normalizedPricing.offers)) {
               validatedOffersByItemId.set(item.id, normalizedPricing.offers);
             }
           } else if (Array.isArray(rawProposed.rates)) {
@@ -4239,17 +4269,22 @@ export class ChangeProposalService {
         const normalizedBike = normalizeProposedMotorcycle(proposed);
         const validatedCategoryId = validatedCategoryByItemId.get(item.id);
         const normalizedConditions = validatedConditionsByItemId.get(item.id);
-        const validatedOffers = validatedOffersByItemId.get(item.id);
+        const isPriceOnRequest = priceOnRequestItemIds.has(item.id);
+        const validatedOffers = isPriceOnRequest ? undefined : validatedOffersByItemId.get(item.id);
         const offersProjection = validatedOffers
           ? projectOffersToLegacyDaily(validatedOffers)
           : null;
-        const primaryTier = normalizedBike.rates?.[0];
-        const primaryRate = offersProjection
+        const primaryTier = isPriceOnRequest ? undefined : normalizedBike.rates?.[0];
+        const primaryRate = isPriceOnRequest
+          ? null
+          : offersProjection
           ? offersProjection.summaryRatePerDay
           : primaryTier?.ratePerDay !== undefined && !isNaN(Number(primaryTier.ratePerDay))
           ? Number(primaryTier.ratePerDay)
           : null;
-        const primaryCurrency = offersProjection
+        const primaryCurrency = isPriceOnRequest
+          ? null
+          : offersProjection
           ? offersProjection.summaryCurrency
           : proposed?.currency || primaryTier?.currency;
         const hasOffersRpc = typeof (supabase as any).rpc === 'function';
@@ -4299,8 +4334,8 @@ export class ChangeProposalService {
               year_to: normalizedBike.year_to ?? null,
               engine_capacity_cc: normalizedBike.engineCapacityCc ?? null,
               availability_status: 'available',
-              rental_rate_per_day: primaryRate,
-              rental_rate_currency: primaryCurrency || 'THB',
+              rental_rate_per_day: isPriceOnRequest ? null : primaryRate,
+              rental_rate_currency: isPriceOnRequest ? null : primaryCurrency || 'THB',
               source_url: normalizedBike.sourceUrl || null,
             })
             .select('id')
@@ -4311,7 +4346,7 @@ export class ChangeProposalService {
             throw new Error(`Failed to insert motorcycle: ${bikeError.message}`);
           }
 
-          if (newBike) {
+          if (newBike && !isPriceOnRequest) {
             await persistMotorcyclePricingOnApply({
               supabase,
               motorcycleId: newBike.id,
@@ -4720,10 +4755,18 @@ export class ChangeProposalService {
         isReconciliationProposal && createdBikeIdByItemId.has(item.id)
           ? { status: 'applied', entity_id: createdBikeIdByItemId.get(item.id) }
           : { status: 'applied' };
-      await (supabase
+      const itemUpdateRes = await (supabase
         .from('change_proposal_items') as any)
         .update(itemAppliedPayload)
         .eq('id', item.id);
+      if (itemUpdateRes?.error) {
+        if (itemCompensation) {
+          await itemCompensation();
+        }
+        throw new Error(
+          `Failed to mark proposal item '${item.id}' applied: ${itemUpdateRes.error.message}`
+        );
+      }
 
       if (itemCompensation) {
         completedItemCompensations.push(itemCompensation);
@@ -4733,7 +4776,13 @@ export class ChangeProposalService {
     try {
       for (let i = 0; i < approvedItems.length; i += APPLY_CONCURRENCY) {
         const batch = approvedItems.slice(i, i + APPLY_CONCURRENCY);
-        await Promise.all(batch.map((item) => applySingleItem(item)));
+        const settled = await Promise.allSettled(batch.map((item) => applySingleItem(item)));
+        const firstRejected = settled.find(
+          (res): res is PromiseRejectedResult => res.status === 'rejected'
+        );
+        if (firstRejected) {
+          throw firstRejected.reason;
+        }
       }
     } catch (applyErr: any) {
       for (let cIdx = completedItemCompensations.length - 1; cIdx >= 0; cIdx--) {

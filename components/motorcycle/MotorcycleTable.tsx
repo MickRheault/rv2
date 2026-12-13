@@ -48,7 +48,7 @@ export default function MotorcycleTable({
     const formatRowPricing = (motorcycle: any) => {
         const { headlineOffer, showFrom, unitLabel } = resolveListingHeadline(motorcycle)
         if (!headlineOffer) {
-            return { price: 'On request', unitLabel: null as string | null }
+            return { price: 'Price on request', unitLabel: null as string | null }
         }
         return {
             price: `${showFrom ? 'From ' : ''}${formatCurrency(headlineOffer.amount, headlineOffer.currency)}`,

@@ -343,10 +343,10 @@ describe('MotorcycleTable & MotorcycleDetails Availability Handling (#151)', () 
     expect(screen.getAllByText(/\/ calendar month/i).length).toBeGreaterThanOrEqual(2);
     expect(screen.getAllByText(/\/ hour/i).length).toBeGreaterThanOrEqual(2);
     expect(screen.getAllByText(/From\s+THB\s*500/i).length).toBeGreaterThanOrEqual(2);
-    expect(screen.getAllByText('On request').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText('Price on request').length).toBeGreaterThanOrEqual(2);
 
     const table = screen.getByRole('table');
-    const priceHeader = within(table).getByText(/^Price/i);
+    const priceHeader = within(table).getByRole('columnheader', { name: /^Price$/i });
 
     // Click once -> price asc: daily asc (300 -> 500), then non-daily (package -> monthly -> hourly), then unpriced strictly last
     fireEvent.click(priceHeader);

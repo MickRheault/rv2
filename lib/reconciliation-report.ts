@@ -78,6 +78,221 @@ export type UnresolvedCandidateState =
   | 'excluded'
   | 'dismissed';
 
+export const SUPPORTED_PRICING_MODES = new Set(['published', 'price_on_request'] as const);
+export type ProposalPricingMode = 'published' | 'price_on_request';
+
+export const SUPPORTED_PRICE_ON_REQUEST_BASES = new Set([
+  'quote_invitation',
+  'complete_pricing_check',
+] as const);
+export type PriceOnRequestBasis = 'quote_invitation' | 'complete_pricing_check';
+
+export interface NormalizedPriceOnRequestIntent {
+  basis: PriceOnRequestBasis;
+  quotePrompt?: string;
+  checkedSources?: string[];
+  checkSummary?: string;
+}
+
+export function isPriceOnRequestProposalData(
+  data: Record<string, any> | null | undefined
+): boolean {
+  if (!data || typeof data !== 'object') return false;
+  const rawMode = data.pricingMode ?? data.pricing_mode;
+  return rawMode === 'price_on_request';
+}
+
+const FORBIDDEN_SCALAR_PRICE_KEYS = [
+  'rental_rate_per_day',
+  'rentalRatePerDay',
+  'dailyRate',
+  'daily_rate',
+  'ratePerDay',
+  'rate_per_day',
+  'price',
+  'amount',
+  'monthlyRate',
+  'monthly_rate',
+  'hourlyRate',
+  'hourly_rate',
+  'packagePrice',
+  'package_price',
+] as const;
+
+const QUOTE_INVITATION_EVIDENCE_KINDS = new Set([
+  'quote_invitation',
+  'price_on_request',
+  'contact_for_price',
+]);
+
+const COMPLETE_PRICING_CHECK_EVIDENCE_KINDS = new Set([
+  'pricing_check',
+  'complete_pricing_check',
+  'no_published_price',
+  'price_on_request',
+]);
+
+const DISQUALIFYING_ON_REQUEST_EVIDENCE_KINDS = new Set([
+  'published_price',
+  'conflicting_price',
+  'numeric_tariff',
+  'monthly_tariff',
+  'hourly_tariff',
+  'package_tariff',
+  'ambiguous_match',
+  'uncertain_identity',
+  'blocked_page',
+  'crawl_failed',
+  'incomplete_check',
+  'source_access_failed',
+]);
+
+const NUMERIC_OBSERVATION_KEYS = [
+  'price',
+  'amount',
+  'dailyRate',
+  'daily_rate',
+  'ratePerDay',
+  'rate_per_day',
+  'rental_rate_per_day',
+  'monthlyRate',
+  'monthly_rate',
+  'hourlyRate',
+  'hourly_rate',
+  'packagePrice',
+  'package_price',
+] as const;
+
+function normalizeComparableUrl(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    const pathname = parsed.pathname.replace(/\/+$/, '') || '/';
+    return `${parsed.protocol}//${parsed.host.toLowerCase()}${pathname}${parsed.search}`;
+  } catch {
+    return rawUrl.trim().toLowerCase().replace(/\/+$/, '');
+  }
+}
+
+function evidenceLinksToModel(
+  modelName: string,
+  evidence: ReconciliationEvidenceRecord[]
+): boolean {
+  const rawTokens = modelName
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((tok) => tok.length >= 2);
+  const compactModel = modelName.toLowerCase().replace(/[^a-z0-9]+/g, '');
+  const tokens = rawTokens.length > 0 ? rawTokens : compactModel ? [compactModel] : [];
+  if (tokens.length === 0) return false;
+
+  for (const ev of evidence) {
+    const haystackParts: string[] = [ev.snippet];
+    if (ev.observation && typeof ev.observation === 'object') {
+      haystackParts.push(canonicalJsonStringify(ev.observation));
+    }
+    const haystack = haystackParts.join(' ').toLowerCase();
+    const compactHaystack = haystack.replace(/[^a-z0-9]+/g, '');
+
+    if (compactModel.length >= 2 && compactHaystack.includes(compactModel)) {
+      return true;
+    }
+    if (tokens.some((tok) => haystack.includes(tok))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function validatePriceOnRequestIntentObject(
+  rawIntent: unknown,
+  options: {
+    itemLabel: string;
+    validationErrorCtor: new (msg: string) => Error;
+  }
+): NormalizedPriceOnRequestIntent {
+  const Err = options.validationErrorCtor;
+  if (!rawIntent || typeof rawIntent !== 'object' || Array.isArray(rawIntent)) {
+    throw new Err(
+      `Item ${options.itemLabel} (field 'priceOnRequest'): explicit priceOnRequest verification metadata object is required when pricingMode is 'price_on_request'.`
+    );
+  }
+
+  const intentObj = rawIntent as Record<string, any>;
+  const basis = intentObj.basis as PriceOnRequestBasis;
+  if (!SUPPORTED_PRICE_ON_REQUEST_BASES.has(basis)) {
+    throw new Err(
+      `Item ${options.itemLabel} (field 'priceOnRequest.basis'): must be 'quote_invitation' or 'complete_pricing_check'.`
+    );
+  }
+
+  let quotePrompt: string | undefined;
+  if (intentObj.quotePrompt !== undefined && intentObj.quotePrompt !== null) {
+    quotePrompt = validateBoundedString(
+      intentObj.quotePrompt,
+      `Item ${options.itemLabel} (priceOnRequest.quotePrompt)`,
+      MAX_TEXT_FIELD_LENGTH,
+      Err
+    );
+  }
+
+  let checkedSources: string[] | undefined;
+  if (intentObj.checkedSources !== undefined && intentObj.checkedSources !== null) {
+    if (!Array.isArray(intentObj.checkedSources)) {
+      throw new Err(
+        `Item ${options.itemLabel} (priceOnRequest.checkedSources): must be an array of http(s) URLs.`
+      );
+    }
+    if (intentObj.checkedSources.length > MAX_COVERAGE_PAGES) {
+      throw new Err(
+        `Item ${options.itemLabel} (priceOnRequest.checkedSources): exceeds maximum of ${MAX_COVERAGE_PAGES} URLs.`
+      );
+    }
+    checkedSources = intentObj.checkedSources.map((src: unknown, sIdx: number) =>
+      validateHttpUrl(
+        src,
+        `Item ${options.itemLabel} (priceOnRequest.checkedSources[${sIdx}])`,
+        Err
+      )
+    );
+  }
+
+  let checkSummary: string | undefined;
+  if (intentObj.checkSummary !== undefined && intentObj.checkSummary !== null) {
+    checkSummary = validateBoundedString(
+      intentObj.checkSummary,
+      `Item ${options.itemLabel} (priceOnRequest.checkSummary)`,
+      MAX_TEXT_FIELD_LENGTH,
+      Err
+    );
+  }
+
+  if (basis === 'quote_invitation' && !quotePrompt) {
+    throw new Err(
+      `Item ${options.itemLabel} (priceOnRequest.quotePrompt): non-empty supplier quote invitation text is required when basis is 'quote_invitation'.`
+    );
+  }
+
+  if (basis === 'complete_pricing_check') {
+    if (!checkedSources || checkedSources.length === 0) {
+      throw new Err(
+        `Item ${options.itemLabel} (priceOnRequest.checkedSources): at least one checked pricing source URL is required when basis is 'complete_pricing_check'.`
+      );
+    }
+    if (!checkSummary) {
+      throw new Err(
+        `Item ${options.itemLabel} (priceOnRequest.checkSummary): non-empty summary of the complete pricing check scope and outcome is required when basis is 'complete_pricing_check'.`
+      );
+    }
+  }
+
+  return {
+    basis,
+    ...(quotePrompt ? { quotePrompt } : {}),
+    ...(checkedSources && checkedSources.length > 0 ? { checkedSources } : {}),
+    ...(checkSummary ? { checkSummary } : {}),
+  };
+}
+
 export class PayloadTooLargeError extends Error {
   constructor(message: string) {
     super(message);
@@ -426,18 +641,152 @@ export function validateAndNormalizeProposalMotorcyclePricing(
   options: {
     itemLabel: string;
     required: boolean;
+    allowPriceOnRequest?: boolean;
+    action?: 'add' | 'update' | 'delist';
     validationErrorCtor: new (msg: string) => Error;
   }
 ): Record<string, any> {
   const Err = options.validationErrorCtor;
   const record = proposedData && typeof proposedData === 'object' ? proposedData : {};
+  const hasPricingModeProp =
+    (Object.prototype.hasOwnProperty.call(record, 'pricingMode') &&
+      record.pricingMode !== undefined &&
+      record.pricingMode !== null) ||
+    (Object.prototype.hasOwnProperty.call(record, 'pricing_mode') &&
+      record.pricing_mode !== undefined &&
+      record.pricing_mode !== null);
+
+  if (
+    record.pricingMode !== undefined &&
+    record.pricingMode !== null &&
+    record.pricing_mode !== undefined &&
+    record.pricing_mode !== null &&
+    record.pricingMode !== record.pricing_mode
+  ) {
+    throw new Err(
+      `Item ${options.itemLabel}: conflicting pricingMode ('${String(
+        record.pricingMode
+      )}') and pricing_mode ('${String(record.pricing_mode)}').`
+    );
+  }
+
+  const rawPricingMode = hasPricingModeProp
+    ? record.pricingMode ?? record.pricing_mode
+    : 'published';
+
+  if (
+    typeof rawPricingMode !== 'string' ||
+    !SUPPORTED_PRICING_MODES.has(rawPricingMode as ProposalPricingMode)
+  ) {
+    throw new Err(
+      `Item ${options.itemLabel} (field 'pricingMode'): invalid pricingMode '${String(
+        rawPricingMode
+      )}'. Expected 'published' or 'price_on_request'.`
+    );
+  }
+
+  const pricingMode = rawPricingMode as ProposalPricingMode;
   const hasOffersProp =
     Object.prototype.hasOwnProperty.call(record, 'offers') && record.offers !== undefined;
   const hasRatesProp =
     Object.prototype.hasOwnProperty.call(record, 'rates') && record.rates !== undefined;
 
+  if (pricingMode === 'price_on_request') {
+    if (!options.allowPriceOnRequest) {
+      const reason =
+        options.action === 'update'
+          ? `pricingMode 'price_on_request' is only supported for verified motorcycle additions in this contract.`
+          : `pricingMode 'price_on_request' requires a Reconciliation Report with verified model-linked evidence.`;
+      throw new Err(`Item ${options.itemLabel}: ${reason}`);
+    }
+
+    // Reject contradictory offers or legacy rates
+    if (hasOffersProp && record.offers !== null) {
+      if (!Array.isArray(record.offers) || record.offers.length > 0) {
+        throw new Err(
+          `Item ${options.itemLabel}: pricingMode 'price_on_request' cannot include non-empty proposedData.offers (contradictory numeric pricing).`
+        );
+      }
+    }
+    if (hasRatesProp && record.rates !== null) {
+      if (!Array.isArray(record.rates) || record.rates.length > 0) {
+        throw new Err(
+          `Item ${options.itemLabel}: pricingMode 'price_on_request' cannot include non-empty proposedData.rates (contradictory numeric pricing).`
+        );
+      }
+    }
+
+    // Reject zero, negative, fabricated, placeholder, or contradictory scalar prices
+    for (const key of FORBIDDEN_SCALAR_PRICE_KEYS) {
+      if (
+        Object.prototype.hasOwnProperty.call(record, key) &&
+        record[key] !== undefined &&
+        record[key] !== null
+      ) {
+        throw new Err(
+          `Item ${options.itemLabel} (field '${key}'): pricingMode 'price_on_request' forbids numeric, zero, negative, fabricated, or placeholder price fields.`
+        );
+      }
+    }
+
+    const normalizedIntent = validatePriceOnRequestIntentObject(
+      record.priceOnRequest ?? record.price_on_request,
+      {
+        itemLabel: options.itemLabel,
+        validationErrorCtor: Err,
+      }
+    );
+
+    const normalized: Record<string, any> = { ...record };
+    delete normalized.pricing_mode;
+    delete normalized.price_on_request;
+    for (const key of FORBIDDEN_SCALAR_PRICE_KEYS) {
+      if (key !== 'rental_rate_per_day') {
+        delete normalized[key];
+      }
+    }
+    normalized.pricingMode = 'price_on_request';
+    normalized.priceOnRequest = normalizedIntent;
+    normalized.offers = [];
+    normalized.rates = [];
+    normalized.rental_rate_per_day = null;
+
+    return normalized;
+  }
+
+  // Published pricing mode must not carry priceOnRequest metadata
+  if (
+    (record.priceOnRequest !== undefined && record.priceOnRequest !== null) ||
+    (record.price_on_request !== undefined && record.price_on_request !== null)
+  ) {
+    throw new Err(
+      `Item ${options.itemLabel}: priceOnRequest verification metadata requires explicit pricingMode: 'price_on_request'.`
+    );
+  }
+
+  // Reject non-positive or fabricated scalar price fields when supplied on published items
+  for (const key of FORBIDDEN_SCALAR_PRICE_KEYS) {
+    if (
+      Object.prototype.hasOwnProperty.call(record, key) &&
+      record[key] !== undefined &&
+      record[key] !== null
+    ) {
+      const numericVal = Number(record[key]);
+      if (!Number.isFinite(numericVal) || numericVal <= 0) {
+        throw new Err(
+          `Item ${options.itemLabel} (field '${key}'): zero, negative, fabricated, or non-numeric prices are forbidden.`
+        );
+      }
+    }
+  }
+
   if (!hasOffersProp) {
     validateMotorcycleRateTiers(record, options);
+    if (hasPricingModeProp) {
+      const cleaned: Record<string, any> = { ...record, pricingMode: 'published' };
+      delete cleaned.pricing_mode;
+      return cleaned;
+    }
     return record;
   }
 
@@ -633,6 +982,9 @@ export interface NormalizedActionableItemSummary {
   modelName: string | null;
   year: number | null;
   yearTo: number | null;
+  pricingMode?: ProposalPricingMode;
+  priceOnRequest?: NormalizedPriceOnRequestIntent | null;
+  sourceUrl?: string | null;
 }
 
 export function normalizeAndValidateReconciliationReport(
@@ -1100,6 +1452,155 @@ export function normalizeAndValidateReconciliationReport(
                 `Addition entry '${entryKey}' must set existingMotorcycleId to null when referencing 'add' item '${ref}'.`
               );
             }
+
+            if (targetItem.pricingMode === 'price_on_request') {
+              const por = targetItem.priceOnRequest;
+              if (!por) {
+                throw new Err(
+                  `Price on request addition '${entryKey}' (item '${ref}') requires explicit priceOnRequest verification metadata.`
+                );
+              }
+
+              // 1. Coverage gate: failed crawls can never qualify; complete_pricing_check requires complete discovery & processed pricing pages
+              if (coverage.status === 'failed') {
+                throw new Err(
+                  `Price on request addition '${entryKey}' cannot qualify when crawl coverage.status is 'failed'.`
+                );
+              }
+
+              const pageStatusByUrl = new Map<string, ReconciliationPageObservation>();
+              for (const p of coverage.pages) {
+                pageStatusByUrl.set(normalizeComparableUrl(p.url), p);
+              }
+
+              // Any evidence sourceUrl or item sourceUrl appearing in coverage.pages must be processed
+              for (const ev of evidence) {
+                const matchedPage = pageStatusByUrl.get(normalizeComparableUrl(ev.sourceUrl));
+                if (matchedPage && matchedPage.status !== 'processed') {
+                  throw new Err(
+                    `Price on request addition '${entryKey}' cites ${matchedPage.status} page '${ev.sourceUrl}'; failed or unprocessed pages cannot qualify.`
+                  );
+                }
+              }
+              if (targetItem.sourceUrl) {
+                const matchedItemPage = pageStatusByUrl.get(
+                  normalizeComparableUrl(targetItem.sourceUrl)
+                );
+                if (matchedItemPage && matchedItemPage.status !== 'processed') {
+                  throw new Err(
+                    `Price on request addition '${entryKey}' references ${matchedItemPage.status} item sourceUrl '${targetItem.sourceUrl}'.`
+                  );
+                }
+              }
+
+              if (por.basis === 'complete_pricing_check') {
+                if (coverage.status !== 'complete' || !coverage.discoveryComplete) {
+                  throw new Err(
+                    `Price on request addition '${entryKey}' with basis 'complete_pricing_check' requires coverage.status='complete' and discoveryComplete=true (received status='${coverage.status}', discoveryComplete=${coverage.discoveryComplete}).`
+                  );
+                }
+                const incompletePricingOrCatalogPage = coverage.pages.find(
+                  (p) =>
+                    (p.required || p.role === 'pricing' || p.role === 'catalog') &&
+                    p.status !== 'processed'
+                );
+                if (incompletePricingOrCatalogPage) {
+                  throw new Err(
+                    `Price on request addition '${entryKey}' cannot claim complete_pricing_check while ${incompletePricingOrCatalogPage.role} page '${incompletePricingOrCatalogPage.url}' is '${incompletePricingOrCatalogPage.status}'.`
+                  );
+                }
+                const checkedUrls = por.checkedSources ?? [];
+                for (const checkedUrl of checkedUrls) {
+                  const matchedChecked = pageStatusByUrl.get(normalizeComparableUrl(checkedUrl));
+                  if (!matchedChecked || matchedChecked.status !== 'processed') {
+                    throw new Err(
+                      `Price on request addition '${entryKey}' checkedSource '${checkedUrl}' must appear as a 'processed' page in reconciliationReport.coverage.pages.`
+                    );
+                  }
+                }
+              }
+
+              // 2. Disqualify conflicting numeric tariffs, ambiguous matches, blocked pages, or incomplete checks in evidence
+              let hasQualifyingPricingEvidence = false;
+              for (const ev of evidence) {
+                const kindNorm = ev.kind.trim().toLowerCase();
+                if (DISQUALIFYING_ON_REQUEST_EVIDENCE_KINDS.has(kindNorm)) {
+                  throw new Err(
+                    `Price on request addition '${entryKey}' has disqualifying evidence kind '${ev.kind}'; conflicting, ambiguous, or failed checks must remain unresolved.`
+                  );
+                }
+
+                const obs = ev.observation;
+                if (obs && typeof obs === 'object') {
+                  if (
+                    obs.conflictingPrice === true ||
+                    obs.hasNumericTariff === true ||
+                    obs.ambiguousMatch === true ||
+                    obs.uncertainIdentity === true ||
+                    obs.blocked === true ||
+                    obs.checkIncomplete === true ||
+                    obs.crawlFailed === true ||
+                    String(obs.matchConfidence || '').toLowerCase() === 'low'
+                  ) {
+                    throw new Err(
+                      `Price on request addition '${entryKey}' contains conflicting, ambiguous, blocked, or incomplete observation evidence and cannot qualify.`
+                    );
+                  }
+                  if (
+                    (Array.isArray(obs.offers) && obs.offers.length > 0) ||
+                    (Array.isArray(obs.rates) && obs.rates.length > 0)
+                  ) {
+                    throw new Err(
+                      `Price on request addition '${entryKey}' evidence contains numeric offers/rates contradicting pricingMode 'price_on_request'.`
+                    );
+                  }
+                  for (const numKey of NUMERIC_OBSERVATION_KEYS) {
+                    if (
+                      Object.prototype.hasOwnProperty.call(obs, numKey) &&
+                      obs[numKey] !== undefined &&
+                      obs[numKey] !== null
+                    ) {
+                      throw new Err(
+                        `Price on request addition '${entryKey}' evidence observation contains numeric pricing field '${numKey}' contradicting pricingMode 'price_on_request'.`
+                      );
+                    }
+                  }
+                }
+
+                const isSupplierExplicit =
+                  !ev.provenance || ev.provenance === 'supplier_explicit';
+                if (isSupplierExplicit) {
+                  if (
+                    por.basis === 'quote_invitation' &&
+                    (QUOTE_INVITATION_EVIDENCE_KINDS.has(kindNorm) ||
+                      obs?.pricingBasis === 'quote_invitation')
+                  ) {
+                    hasQualifyingPricingEvidence = true;
+                  } else if (
+                    por.basis === 'complete_pricing_check' &&
+                    (COMPLETE_PRICING_CHECK_EVIDENCE_KINDS.has(kindNorm) ||
+                      obs?.pricingBasis === 'complete_pricing_check')
+                  ) {
+                    hasQualifyingPricingEvidence = true;
+                  }
+                }
+              }
+
+              if (!hasQualifyingPricingEvidence) {
+                throw new Err(
+                  `Price on request addition '${entryKey}' requires supplier_explicit evidence matching basis '${por.basis}' (e.g. kind='${
+                    por.basis === 'quote_invitation' ? 'quote_invitation' : 'complete_pricing_check'
+                  }').`
+                );
+              }
+
+              // 3. Model-linked evidence check: evidence must link to the specific motorcycle model
+              if (!evidenceLinksToModel(modelName, evidence)) {
+                throw new Err(
+                  `Price on request addition '${entryKey}' requires model-linked evidence referencing '${modelName}' (generic shop-wide text without model verification cannot qualify).`
+                );
+              }
+            }
           }
           if (targetItem.entityType === 'motorcycle' && targetItem.action === 'update') {
             if (!existingMotorcycleId || existingMotorcycleId !== targetItem.entityId) {
@@ -1298,7 +1799,20 @@ export function normalizeAndValidateReconciliationReport(
 
   // Verify duplicateOfEntryKey targets exist and are non-duplicate entries
   const entriesByKey = new Map(entries.map((e) => [e.entryKey, e]));
+  const nonDuplicateIdentityCounts = new Map<string, NormalizedReconciliationEntry[]>();
   for (const entry of entries) {
+    if (entry.disposition !== 'duplicate') {
+      const idKey = buildCandidateIdentityKey({
+        brand: entry.brandName,
+        model: entry.modelName,
+        year: entry.year,
+        yearTo: entry.yearTo,
+        variantLabel: entry.variantLabel,
+      });
+      const list = nonDuplicateIdentityCounts.get(idKey) || [];
+      list.push(entry);
+      nonDuplicateIdentityCounts.set(idKey, list);
+    }
     if (entry.disposition === 'duplicate' && entry.duplicateOfEntryKey) {
       const target = entriesByKey.get(entry.duplicateOfEntryKey);
       if (!target || entry.duplicateOfEntryKey === entry.entryKey) {
@@ -1311,6 +1825,25 @@ export function normalizeAndValidateReconciliationReport(
           `Duplicate entry '${entry.entryKey}' must reference a surviving non-duplicate entry (target '${entry.duplicateOfEntryKey}' is also duplicate).`
         );
       }
+    }
+  }
+
+  // Reject ambiguous/conflicting same-identity entries whenever a price_on_request addition is involved
+  for (const [, group] of nonDuplicateIdentityCounts.entries()) {
+    if (group.length <= 1) continue;
+    const hasOnRequestAdd = group.some(
+      (entry) =>
+        entry.disposition === 'ready_change' &&
+        entry.proposalItemRefs.some(
+          (ref) => itemByClientId.get(ref)?.pricingMode === 'price_on_request'
+        )
+    );
+    if (hasOnRequestAdd) {
+      throw new Err(
+        `Conflicting or ambiguous reconciliation entries (${group
+          .map((e) => e.entryKey)
+          .join(', ')}) share the same model identity as a price_on_request addition; resolve ambiguity before staging.`
+      );
     }
   }
 
