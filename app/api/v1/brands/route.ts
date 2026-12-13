@@ -6,6 +6,13 @@ import { requireAuth } from '@/lib/api/middleware';
 import { rateLimit, getRateLimitHeaders } from '@/lib/api/rate-limit';
 import { brandService } from '@/services/brands';
 import { purgePublicCache, PUBLIC_EDGE_CACHE_CONTROL } from '@/lib/cache/purgePublicCache';
+import {
+    createBrandAsAdmin,
+    isForbiddenAuthResult,
+    parseBrandCreatePayload,
+    ReferenceCatalogConflictError,
+    ReferenceCatalogValidationError,
+} from '@/lib/api/reference-catalog';
 
 /**
  * GET /api/v1/brands
@@ -37,13 +44,24 @@ export async function GET(request: NextRequest) {
             response.headers.set(key, value);
         });
 
-        // Cache read-only brands for 24 hours at edge
-        response.headers.set('Cache-Control', PUBLIC_EDGE_CACHE_CONTROL);
+        // Bypass edge cache for admin callers or explicit cache-bust requests;
+        // otherwise cache read-only brands for 24 hours at edge.
+        const bypassEdgeCache =
+            auth.apiKeyType === 'admin' ||
+            request.nextUrl.searchParams.get('nocache') === '1' ||
+            Boolean(request.headers.get('cache-control')?.toLowerCase().includes('no-cache'));
+
+        response.headers.set(
+            'Cache-Control',
+            bypassEdgeCache ? 'no-store' : PUBLIC_EDGE_CACHE_CONTROL
+        );
         response.headers.set('Vary', 'Authorization');
 
         return response;
     } catch (error) {
-        console.error('Error fetching brands:', error);
+        console.error('Error fetching brands:', {
+            message: error instanceof Error ? error.message : 'Unknown error',
+        });
         return errors.internal('Failed to fetch brands');
     }
 }
@@ -62,32 +80,37 @@ export async function POST(request: NextRequest) {
     // Auth check - require admin permission
     const auth = await requireAuth(request, 'system.manage');
     if (!auth.authorized) {
-        return auth.error === 'Insufficient permissions' ? errors.forbidden() : errors.unauthorized();
+        return isForbiddenAuthResult(auth) ? errors.forbidden() : errors.unauthorized();
+    }
+
+    let rawBody: unknown;
+    try {
+        rawBody = await request.json();
+    } catch {
+        return errors.badRequest('Invalid JSON request body');
     }
 
     try {
-        const body = await request.json();
-
-        // Validate required fields
-        if (!body.name) {
-            return errors.badRequest('Brand name is required');
-        }
-
-        // Check if brand name already exists
-        const exists = await brandService.brandNameExists(body.name);
-        if (exists) {
-            return errors.badRequest('A brand with this name already exists');
-        }
-
-        const brand = await brandService.createBrand(body);
+        const payload = parseBrandCreatePayload(rawBody);
+        const brand = await createBrandAsAdmin(payload);
         purgePublicCache();
 
-        return successResponse(brand, undefined, 201);
+        const response = successResponse(brand, undefined, 201);
+        response.headers.set('Cache-Control', 'no-store');
+        return response;
     } catch (error) {
-        console.error('Error creating brand:', error);
-        if (error instanceof Error) {
-            return errors.badRequest(error.message);
+        if (error instanceof ReferenceCatalogValidationError) {
+            return errors.badRequest(error.message, error.details);
         }
+        if (error instanceof ReferenceCatalogConflictError) {
+            return errors.conflict(error.message, error.details);
+        }
+
+        const safeError = error as { code?: string; message?: string } | null;
+        console.error('Error creating brand:', {
+            code: safeError?.code,
+            message: safeError?.message ?? 'Unknown error',
+        });
         return errors.internal('Failed to create brand');
     }
 }

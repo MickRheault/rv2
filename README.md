@@ -35,8 +35,9 @@ The platform implements an official Model Context Protocol server at `/api/mcp` 
 | :--- | :--- | :--- |
 | **Discovery** | `list_motorcycles`, `list_shops`, `list_brands`, `list_categories`, `list_locations` | Multi-parameter fleet search with automatic geographic and category name resolution (e.g. "Chiang Mai", "Scooter", price bounds). |
 | **Inspection** | `get_motorcycle`, `get_shop`, `list_condition_types`, `list_features` | Deep inspection of specific vehicles, rental shop policies, insurance tiers, and included amenities. |
-| **Fleet Operations** | `create_motorcycle`, `update_motorcycle`, `delete_motorcycle`, `create_shop`, `update_shop`, `delete_shop` | Programmatic fleet catalog management for verified shop managers and automated agents. |
-| **Pricing & Policies** | `set_motorcycle_offers`, `set_motorcycle_rate_tiers`, `set_motorcycle_conditions`, `set_shop_inclusions`, `set_shop_conditions` | Flexible rental offers (daily, package, hourly, monthly + extensions), duration-based pricing tiers, mileage limits, and rental contract condition configuration. |
+| **Fleet Operations** | `create_motorcycle`, `update_motorcycle`, `delete_motorcycle`, `create_shop`, `update_shop`, `delete_shop` | Programmatic fleet catalog management for verified shop managers and automated agents (admin key required). |
+| **Reference Catalog (Admin Only)** | `create_brand`, `create_category` | Selective admin-only reference data creation backed by `POST /api/v1/brands` and `POST /api/v1/categories` (strict input validation, case/whitespace-insensitive duplicate detection, cache invalidation). Creation only (no brand/category update/delete tools and no generic REST proxy); never publishes inventory or bypasses Change Proposal review. |
+| **Pricing & Policies** | `set_motorcycle_offers`, `set_motorcycle_rate_tiers`, `set_motorcycle_conditions`, `set_shop_inclusions`, `set_shop_conditions` | Flexible rental offers (daily, package, hourly, monthly + extensions), duration-based pricing tiers, mileage limits, and rental contract condition configuration (admin key required). |
 
 #### Connecting an AI Agent
 

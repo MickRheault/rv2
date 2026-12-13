@@ -14,6 +14,8 @@ export function purgePublicCache(): void {
 
   try {
     revalidatePath('/', 'layout')
+    revalidatePath('/api/v1/brands')
+    revalidatePath('/api/v1/categories')
   } catch {
     // Ignore when called outside Next.js static generation / request store context (e.g. unit tests)
   }
