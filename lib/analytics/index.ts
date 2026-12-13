@@ -3,6 +3,7 @@ export * from './gtag';
 export * from './consent';
 export * from './referrals';
 export * from './referral-metrics';
+export * from './referral-tally';
 
 // Re-export the main tracking events for convenience
 export { trackEvents } from './gtag';

@@ -77,6 +77,37 @@ Refer to these metrics as **Referral Clicks** and **Referring Sessions** (not le
 5. **Decline & revocation:** Decline cookies, or accept then revoke via footer **Cookie Preferences**; confirm native links still open normally and zero new GA4 referral events appear in DebugView.
 6. **Collector failure:** Block `googletagmanager.com` in DevTools Network; confirm all links still open normally.
 
+### Independent GMR Referral Tally & Private Admin CSV (#259)
+
+Every qualifying outbound contact or map activation feeds both GA4 (when opted in) and an independent GMR aggregate tally (`POST /api/referrals/tally` → `public.referral_daily_tallies`):
+
+- **Schema & privacy invariant:** Stores daily aggregate counts only, keyed by `(reporting_day, shop_id, event_kind, channel)` with `total_clicks` and `ga4_eligible_clicks`. Contains **no** rider IDs, session IDs, IP addresses, raw contact details, or click-by-click history. Maps and Directions (`event_kind = 'map'`, `channel IN ('open_map', 'directions')`) remain strictly separated from Referral Clicks (`event_kind = 'referral'`).
+- **Independence from GA4:** `ga4_eligible_clicks` records whether analytics consent permitted the GA4 event at click time — not whether Google received it. The GMR tally continues incrementing even when `googletagmanager.com` is blocked or `window.gtag` fails.
+- **Counting coverage mode:**
+  - Defaults to **`consent_only`** (`GMR_REFERRAL_TALLY_MODE=consent_only`, `NEXT_PUBLIC_GMR_REFERRAL_TALLY_MODE=consent_only`), which tallies analytics opted-in clicks only and explicitly labels that coverage.
+  - Broader counting (`all_traffic`, which also increments `total_clicks` for GA4-declined clicks with `ga4_eligible = false`) must **only** be enabled after completing a privacy and hosting-log review and confirming the cookie banner and privacy notice accurately describe independent aggregate counting. Declined clicks are **never** sent to GA4 in either mode.
+
+#### Private Admin CSV Export
+Authorized GMR admins (active admin session cookie or Bearer token) can download the private CSV:
+
+```text
+GET /api/admin/referrals/export?from=2026-12-01&to=2026-12-10&includeMaps=true
+```
+
+- Query params: `from` (`YYYY-MM-DD`, default 30-day window), `to` (`YYYY-MM-DD`, default today in reporting timezone), optional `shopId` (UUID), optional `includeMaps` (`true` | `false`, default `true`).
+- Columns: `reporting_day,reporting_timezone,coverage_mode,shop_id,shop_name,event_kind,channel,total_clicks,ga4_eligible_clicks`.
+- Headers include `Cache-Control: private, no-store, max-age=0`, `X-GMR-Referral-Coverage-Mode`, `X-GMR-Referral-Coverage-Label`, and `X-GMR-Reporting-Timezone`.
+- Unauthenticated or non-admin requests receive `401 Unauthorized`.
+
+#### Manual Comparison: GMR Tally vs. GA4 (v1)
+Keep reconciliation manual in v1 (no discrepancy dashboard or automated alerts):
+1. **Wait for settlement:** Allow **24–48 hours** for GA4 processing to settle ([GA4 data freshness](https://support.google.com/analytics/answer/11198161)) before comparing a reporting day.
+2. **Align dates and reporting time zone:** Confirm the GMR CSV `reporting_timezone` (`GMR_REFERRAL_REPORTING_TIMEZONE`, default `Asia/Bangkok`) matches your GA4 property reporting time zone and use the exact same inclusive `from`..`to` calendar dates.
+3. **Align event scope:**
+   - In the GMR CSV, filter to `event_kind = referral` (exclude `map` rows).
+   - In GA4 Exploration, filter strictly to `Event name = shop_referral_click` (exclude generic Enhanced Measurement `click` and `shop_map_click`).
+4. **Compare `ga4_eligible_clicks` against GA4 `Event count`:** Group both sides by `reporting_day`, `shop_id`, and `channel` / `referral_channel`. Compare GMR's **`ga4_eligible_clicks`** (not `total_clicks` when running in `all_traffic` mode) to GA4's raw `Event count`. When `all_traffic` mode is active, `total_clicks` includes declined clicks and answers a different question (overall volume vs. GA4 delivery), so a gap between `total_clicks` and GA4 is not proof of GA4 delivery failure.
+
 ### Legacy Predefined Events
 Other predefined helpers remain available in `lib/analytics/gtag.ts`:
 

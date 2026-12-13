@@ -1419,6 +1419,44 @@ export type Database = {
           },
         ]
       }
+      referral_daily_tallies: {
+        Row: {
+          channel: string
+          event_kind: 'referral' | 'map'
+          ga4_eligible_clicks: number
+          reporting_day: string
+          shop_id: string
+          total_clicks: number
+          updated_at: string
+        }
+        Insert: {
+          channel: string
+          event_kind: 'referral' | 'map'
+          ga4_eligible_clicks?: number
+          reporting_day: string
+          shop_id: string
+          total_clicks?: number
+          updated_at?: string
+        }
+        Update: {
+          channel?: string
+          event_kind?: 'referral' | 'map'
+          ga4_eligible_clicks?: number
+          reporting_day?: string
+          shop_id?: string
+          total_clicks?: number
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "referral_daily_tallies_shop_id_fkey"
+            columns: ["shop_id"]
+            isOneToOne: false
+            referencedRelation: "rental_shops"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       shop_reviews: {
         Row: {
           author_name: string | null
@@ -1999,6 +2037,16 @@ export type Database = {
           total_active_listings: number
           total_expired_listings: number
         }[]
+      }
+      increment_referral_daily_tally: {
+        Args: {
+          p_channel: string
+          p_event_kind: string
+          p_ga4_eligible?: boolean
+          p_reporting_day: string
+          p_shop_id: string
+        }
+        Returns: undefined
       }
       insert_daily_snapshot: { Args: never; Returns: undefined }
       is_admin: { Args: never; Returns: boolean }

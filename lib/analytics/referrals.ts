@@ -1,4 +1,6 @@
+import { isAnalyticsConsentGranted } from './consent';
 import { gtag } from './gtag';
+import { sendReferralTallyBeacon } from './referral-tally';
 
 export const SHOP_REFERRAL_CLICK_EVENT = 'shop_referral_click' as const;
 export const SHOP_MAP_CLICK_EVENT = 'shop_map_click' as const;
@@ -659,9 +661,10 @@ export function resolveShopContactActions(input: {
 }
 
 /**
- * Emit a single consent-gated GA4 `shop_referral_click` event.
+ * Emit a single consent-gated GA4 `shop_referral_click` event and feed the independent
+ * GMR aggregate tally from the exact same qualifying action definition.
  * Never includes raw phone numbers, emails, chat text, or destination URLs.
- * Never throws or blocks navigation.
+ * Never throws or blocks navigation; GMR tally does not depend on GA4 availability.
  */
 export function trackShopReferralClick(params: {
   shopId?: string | null;
@@ -674,6 +677,8 @@ export function trackShopReferralClick(params: {
   const shopId = params.shopId?.trim();
   if (!shopId) return false;
 
+  const ga4Eligible = isAnalyticsConsentGranted();
+
   const payload: ShopReferralEventParams = {
     shop_id: shopId,
     referral_channel: params.channel,
@@ -684,11 +689,21 @@ export function trackShopReferralClick(params: {
     transport_type: 'beacon',
   };
 
-  return gtag('event', SHOP_REFERRAL_CLICK_EVENT, payload);
+  const gaSent = ga4Eligible ? gtag('event', SHOP_REFERRAL_CLICK_EVENT, payload) : false;
+
+  sendReferralTallyBeacon({
+    shopId,
+    eventKind: 'referral',
+    channel: params.channel,
+    ga4Eligible,
+  });
+
+  return gaSent;
 }
 
 /**
- * Emit a single consent-gated GA4 `shop_map_click` event (kept separate from Referral Clicks).
+ * Emit a single consent-gated GA4 `shop_map_click` event (kept separate from Referral Clicks)
+ * and record the separate map/directions count in the independent GMR tally.
  * Never includes raw addresses, coordinates, or destination URLs.
  * Never throws or blocks navigation.
  */
@@ -703,6 +718,8 @@ export function trackShopMapClick(params: {
   const shopId = params.shopId?.trim();
   if (!shopId) return false;
 
+  const ga4Eligible = isAnalyticsConsentGranted();
+
   const payload: ShopMapEventParams = {
     shop_id: shopId,
     map_action: params.mapAction,
@@ -713,7 +730,16 @@ export function trackShopMapClick(params: {
     transport_type: 'beacon',
   };
 
-  return gtag('event', SHOP_MAP_CLICK_EVENT, payload);
+  const gaSent = ga4Eligible ? gtag('event', SHOP_MAP_CLICK_EVENT, payload) : false;
+
+  sendReferralTallyBeacon({
+    shopId,
+    eventKind: 'map',
+    channel: params.mapAction,
+    ga4Eligible,
+  });
+
+  return gaSent;
 }
 
 /**

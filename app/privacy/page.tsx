@@ -60,14 +60,22 @@ export default function PrivacyPage() {
 
           <section>
             <h2 className="text-2xl font-semibold text-gray-900 mb-4">
-              Google Analytics
+              Google Analytics &amp; Outbound Shop Referral Counting
             </h2>
-            <p className="text-gray-700">
+            <p className="text-gray-700 mb-4">
               We use Google Analytics to analyze website traffic and usage patterns. Google Analytics 
               uses cookies to collect information about your use of our website. The information 
               collected is typically anonymous and includes pages visited, time spent on pages, and 
-              traffic sources. You can opt out of Google Analytics by using the cookie preferences 
-              or by installing the Google Analytics opt-out browser add-on.
+              traffic sources. You can opt out of Google Analytics at any time by opening Cookie Preferences 
+              in the site footer or by installing the Google Analytics opt-out browser add-on.
+            </p>
+            <p className="text-gray-700">
+              When you open an outbound rental shop contact link (such as phone, website, messaging, 
+              or social channels) or map link while analytics consent is enabled, we record a consent-gated 
+              event in Google Analytics 4 and increment an independent aggregate daily tally grouped only 
+              by reporting day, shop listing, and channel. Our aggregate tally does not store rider IDs, 
+              session IDs, raw contact details, or click-by-click histories, and declining or revoking 
+              analytics consent never interferes with opening shop links.
             </p>
           </section>
 
