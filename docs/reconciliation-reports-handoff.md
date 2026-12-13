@@ -7,7 +7,7 @@ Related design artifacts:
 - Architecture Decision Record: [ADR 0017: Reconciliation Reports, Unresolved Candidates, and Staged-vs-Completed Crawl Separation](./adr/0017-reconciliation-reports-and-unresolved-candidates.md)
 - Architecture Decision Record: [ADR 0019: Narrow Agent-Authenticated Proposal Listing and Rejection](./adr/0019-narrow-agent-proposal-listing-and-rejection.md)
 - Architecture Decision Record: [ADR 0021: Calendar Eligibility and Overlap Policy on Standalone Rental Offers](./adr/0021-rental-offer-calendar-eligibility-and-overlap-policy.md)
-- Architecture Decision Record: [ADR 0022: Verified Price on Request Motorcycle Additions in Change Proposals](./adr/0022-verified-price-on-request-change-proposals.md) (#266 / #267)
+- Architecture Decision Record: [ADR 0022: Verified Price on Request Lifecycle in Change Proposals](./adr/0022-verified-price-on-request-change-proposals.md) (#266 / #267 / #268 / #269)
 
 ---
 
@@ -505,9 +505,9 @@ Each `ReconciliationEvidenceRecord` inside `reconciliationReport.entries[].evide
 
 ---
 
-## 9. Verified "Price on request" Motorcycle Additions (`#266` / `#267`)
+## 9. Verified "Price on request" Motorcycle Lifecycle (`#266` / `#267` / `#268` / `#269`)
 
-When a rental shop advertises a verified motorcycle without publishing a numeric rate, ingestion agents may stage an `add` item inside a new-format Change Proposal (`reconciliationReport.schemaVersion = 1`) instead of leaving it permanently blocked or fabricating a placeholder rate.
+When a rental shop advertises a verified motorcycle without publishing a numeric rate, ingestion agents may stage an `add` or a distinct pricing-only `update` inside a new-format Change Proposal (`reconciliationReport.schemaVersion = 1`), reconcile unchanged on-request crawls quietly, and restore newly published tariffs on the same listing later.
 
 ### 9.1 Explicit Intent & Payload Contract (`POST /api/agent/change-proposals`)
 
@@ -553,9 +553,16 @@ Two qualifying `priceOnRequest.basis` paths are supported:
 - **Zero, negative, fabricated, placeholder, or contradictory prices**: Any non-empty `offers[]` or `rates[]`, or any non-null scalar price field (`rental_rate_per_day`, `dailyRate`, `price`, `amount`, `monthlyRate`, etc.) alongside `pricingMode: "price_on_request"` is rejected. Monthly-only, hourly-only, and package-only tariffs must be submitted as normal `'published'` Rental Offers.
 - **Failed crawls, ambiguous matches, generic text, or conflicting evidence**: Any disqualifying evidence `kind` (`published_price`, `conflicting_price`, `numeric_tariff`, `monthly_tariff`, `ambiguous_match`, `uncertain_identity`, `blocked_page`, `crawl_failed`, `incomplete_check`, `source_access_failed`), numeric pricing inside `evidence[].observation`, ambiguity/conflict flags in `observation`, duplicate non-duplicate entries sharing the same model identity, or evidence that does not link to the entry's model name is rejected.
 
-### 9.3 Approval, Candidate Transitions & Rider Display
+### 9.3 Replacing Existing Prices (`#268`), Repeat Crawls & Restoring Rates (`#269`)
 
-- **Mixed proposals**: Priced `add` items, verified on-request `add` items, and `unresolved` entries stage together atomically. Matching open `unresolved_candidates` transition `open -> ready_for_proposal` on staging, revert to `open` on rejection or failed apply, and become `resolved_applied` only upon successful approval/apply (including retries after a rolled-back failure).
-- **Persistence invariants**: Approving an on-request `add` inserts a single `motorcycle_rentals` row with `rental_rate_per_day = NULL`, `rental_rate_currency = NULL`, and zero `rental_offers`, Extension Charges, or `rental_rate_tiers` rows. Incomplete adds roll back cleanly; replaying an applied proposal returns `409 Conflict`.
-- **Rider-facing display**: Shop fleet tables (`MotorcycleTable`), bike detail pages (`MotorcycleDetails`), search cards (`MotorcycleCard`), and AI chat (`list_motorcycles` / `get_motorcycle`) render **Price on request** (never `$0` or free) and exclude the listing from `knownPriceOnly` and numeric price-range queries.
+- **Replacing existing prices (`#268`)**:
+  - Set `action: "update"`, `entityId: "<existing-motorcycle-id>"`, `pricingMode: "price_on_request"`, and `priceOnRequest` (`quote_invitation` or `complete_pricing_check`) linked to a `ready_change` entry with `existingMotorcycleId`.
+  - **Pricing-only guard**: Non-pricing fields (`categoryId`, `year`, `yearTo`, `engineCapacityCc`, `sourceUrl`, `conditions`, `specifications_details`, `description`, `photos`, `availability_status`, `features`) are rejected (`400`) on `price_on_request` updates; metadata-only updates without `pricingMode: "price_on_request"` never clear pricing.
+  - **No-op & stale-baseline checks**: Staging against an already on-request motorcycle fails with `400` (use `unchanged` instead). Staging captures live `original_data.offers`, `rates`, `rental_rate_per_day`, and identity; concurrent rate edits before approval fail with `409 Conflict`, and replaying an applied proposal is rejected so subsequently restored rates can never be wiped.
+  - **In-place atomic clear & non-destructive rollback**: Approval clears only `rental_offers` (with cascaded extensions), `rental_rate_tiers`, `rental_rate_per_day = NULL`, and `rental_rate_currency = NULL` while preserving listing ID, URL, shop, visibility, photos, description, specs, features, and conditions. Rollback on failure restores prior pricing without overwriting concurrent unrelated edits.
+- **Repeat crawls & rate restoration (`#269`)**:
+  - Repeat crawls of an approved on-request motorcycle submit `disposition: "unchanged"` with `existingMotorcycleId` and non-price `comparedAttributes` (e.g., `["brand", "model", "engineCapacityCc", "pricingMode"]`), reconciling cleanly without duplicates or spurious `PRICE_UNVERIFIED` flags. Failed or ambiguous checks remain `unresolved`.
+  - When supplier tariffs appear later, stage a normal `update` with `proposedData.offers[]` on the same `entityId`. Staging captures `original_data.offers = []` and `original_data.pricingMode = "price_on_request"` so admin review displays **Price on request → Exact supplier terms** and concurrent edits trigger `409 Conflict`.
+  - **Candidate transitions**: Applying an on-request `add` or a pricing-restoring `update` transitions matching open pricing-only candidates (`PRICE_UNVERIFIED` / `PRICING_NOT_REPRESENTABLE`) through `open -> ready_for_proposal -> resolved_applied` (reverting to `open` on rejection or failure), while preserving unrelated blockers (`IDENTITY_UNRESOLVED`, `TAXONOMY_UNRESOLVED`, etc.) and admin `dismissed` candidates.
+- **Rider-facing display**: Shop fleet tables (`MotorcycleTable`), bike detail pages (`MotorcycleDetails`), search cards (`MotorcycleCard`), and AI chat (`list_motorcycles` / `get_motorcycle`) render **Price on request** (never `$0` or free) when unpriced, exclude on-request listings from `knownPriceOnly` and numeric price-range queries, and immediately expose restored verbatim offers (without fabricating daily rates from monthly/hourly/package offers) after approval.
 

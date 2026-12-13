@@ -463,7 +463,7 @@ describe('Verified Price on request motorcycle additions through Change Proposal
       );
       expect(resPlaceholder.status).toBe(400);
 
-      // Update action with price_on_request (reserved for #268)
+      // Update action bundling non-pricing field with price_on_request is rejected (must be pricing-only per #268)
       const updatePayload = buildWheelieMixedProposalPayload('run-update-por');
       updatePayload.items = [
         {
@@ -474,6 +474,7 @@ describe('Verified Price on request motorcycle additions through Change Proposal
           brandName: 'Honda',
           modelName: 'PCX 125',
           proposedData: {
+            year: 2025,
             pricingMode: 'price_on_request',
             priceOnRequest: {
               basis: 'quote_invitation',

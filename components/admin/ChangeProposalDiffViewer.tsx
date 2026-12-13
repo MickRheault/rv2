@@ -3299,6 +3299,26 @@ export function ChangeProposalDiffViewer({
                   ? base.offers
                   : undefined;
 
+              const isPriceOnRequestUpdate =
+                prop.pricingMode === 'price_on_request' ||
+                prop.pricing_mode === 'price_on_request';
+              const priceOnRequestUpdateMeta =
+                prop.priceOnRequest ?? prop.price_on_request ?? null;
+              const hasProposedPublishedPricing =
+                !isPriceOnRequestUpdate &&
+                ((Array.isArray(prop.offers) && prop.offers.length > 0) ||
+                  (Array.isArray(prop.rates) && prop.rates.length > 0));
+              const wasOriginallyOnRequest =
+                orig.pricingMode === 'price_on_request' ||
+                orig.pricing_mode === 'price_on_request' ||
+                (Array.isArray(effectiveOrigOffers) &&
+                  effectiveOrigOffers.length === 0 &&
+                  (!Array.isArray(effectiveOrigRates) || effectiveOrigRates.length === 0) &&
+                  (orig.rental_rate_per_day === null ||
+                    orig.rental_rate_per_day === undefined));
+              const isPriceRestoreFromOnRequest =
+                hasProposedPublishedPricing && wasOriginallyOnRequest;
+
               const shouldRenderOffersDiff =
                 Array.isArray(prop.offers) ||
                 (!Array.isArray(prop.rates) &&
@@ -3322,6 +3342,16 @@ export function ChangeProposalDiffViewer({
                       <div className="font-semibold text-gray-900">
                         {item.brand_name} {item.model_name}
                       </div>
+                      {isPriceOnRequestUpdate && (
+                        <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-100 text-amber-900 border border-amber-200">
+                          Existing rates → Price on request
+                        </span>
+                      )}
+                      {isPriceRestoreFromOnRequest && (
+                        <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-100 text-emerald-900 border border-emerald-200">
+                          Price on request → Published rates
+                        </span>
+                      )}
                       {renderItemDecisionBadge(item.status)}
                     </div>
                     {(Boolean(yearDiff && propYear != null) ||
@@ -3434,21 +3464,127 @@ export function ChangeProposalDiffViewer({
                         </div>
                       ))}
 
-                      {shouldRenderOffersDiff
-                        ? renderRentalOffersDiff(
-                            item.id,
-                            effectiveOrigOffers,
-                            prop.offers,
-                            prop.currency || orig.currency || base.currency,
-                            hasPrecomputedSummary
-                          )
-                        : renderRateTiersDiff(
-                            summary.rates,
-                            effectiveOrigRates,
-                            prop.rates,
-                            prop.currency || orig.currency,
-                            hasPrecomputedSummary
+                      {isPriceOnRequestUpdate ? (
+                        <div
+                          className="mt-2 rounded-md border border-amber-200 bg-amber-50/80 px-3 py-2.5 text-xs text-amber-950 space-y-2"
+                          data-testid={`proposal-price-removal-${item.id}`}
+                        >
+                          <div className="font-semibold flex items-center gap-2 flex-wrap">
+                            <span>Pricing-only update: Existing rates → Price on request</span>
+                            {priceOnRequestUpdateMeta?.basis && (
+                              <span className="px-1.5 py-0.5 rounded bg-white/80 border border-amber-200 font-medium text-[11px]">
+                                {priceOnRequestUpdateMeta.basis === 'quote_invitation'
+                                  ? 'Verified quote invitation'
+                                  : 'Documented complete pricing check'}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-amber-900">
+                            Removes all listed rental pricing (Rental Offers, extensions, legacy tiers, and daily rate) while preserving listing ID, URL, specs, photos, features, and conditions.
+                          </div>
+                          {Array.isArray(effectiveOrigOffers) && effectiveOrigOffers.length > 0 ? (
+                            renderRentalOffersDiff(
+                              item.id,
+                              effectiveOrigOffers,
+                              [],
+                              prop.currency || orig.currency || base.currency,
+                              hasPrecomputedSummary
+                            )
+                          ) : Array.isArray(effectiveOrigRates) && effectiveOrigRates.length > 0 ? (
+                            renderRateTiersDiff(
+                              summary.rates,
+                              effectiveOrigRates,
+                              [],
+                              prop.currency || orig.currency || base.currency,
+                              hasPrecomputedSummary
+                            )
+                          ) : orig.rental_rate_per_day !== undefined &&
+                            orig.rental_rate_per_day !== null ? (
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="line-through text-red-600 font-medium">
+                                {getCurrencySymbol(
+                                  orig.rental_rate_currency || base.currency || 'USD'
+                                )}
+                                {orig.rental_rate_per_day}/day
+                              </span>
+                              <span>→</span>
+                              <span className="font-semibold text-amber-900">
+                                Price on request
+                              </span>
+                            </div>
+                          ) : null}
+                          {typeof priceOnRequestUpdateMeta?.quotePrompt === 'string' &&
+                            priceOnRequestUpdateMeta.quotePrompt.trim().length > 0 && (
+                              <div>
+                                <span className="font-semibold">Quote prompt:</span>{' '}
+                                {priceOnRequestUpdateMeta.quotePrompt.trim()}
+                              </div>
+                            )}
+                          {typeof priceOnRequestUpdateMeta?.checkSummary === 'string' &&
+                            priceOnRequestUpdateMeta.checkSummary.trim().length > 0 && (
+                              <div>
+                                <span className="font-semibold">Pricing check:</span>{' '}
+                                {priceOnRequestUpdateMeta.checkSummary.trim()}
+                              </div>
+                            )}
+                          {Array.isArray(priceOnRequestUpdateMeta?.checkedSources) &&
+                            priceOnRequestUpdateMeta.checkedSources.length > 0 && (
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-semibold">Checked sources:</span>
+                                {priceOnRequestUpdateMeta.checkedSources.map(
+                                  (src: unknown, sIdx: number) => {
+                                    const safeSrc = toSafeHttpUrl(src);
+                                    return safeSrc ? (
+                                      <a
+                                        key={`${item.id}-por-upd-src-${sIdx}`}
+                                        href={safeSrc}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="text-blue-700 hover:underline break-all"
+                                      >
+                                        {safeSrc}
+                                      </a>
+                                    ) : (
+                                      <span
+                                        key={`${item.id}-por-upd-src-${sIdx}`}
+                                        className="break-all"
+                                      >
+                                        {String(src)}
+                                      </span>
+                                    );
+                                  }
+                                )}
+                              </div>
+                            )}
+                        </div>
+                      ) : (
+                        <>
+                          {isPriceRestoreFromOnRequest && (
+                            <div
+                              className="rounded-md border border-emerald-200 bg-emerald-50/80 px-2.5 py-1.5 text-xs text-emerald-950 font-medium"
+                              data-testid={`proposal-price-restore-${item.id}`}
+                            >
+                              Restoring pricing: <span className="line-through text-gray-500">Price on request</span>{' '}
+                              → <span className="font-semibold">Exact supplier terms</span>
+                            </div>
                           )}
+                          {shouldRenderOffersDiff
+                            ? renderRentalOffersDiff(
+                                item.id,
+                                effectiveOrigOffers,
+                                prop.offers,
+                                prop.currency || orig.currency || base.currency,
+                                hasPrecomputedSummary
+                              )
+                            : renderRateTiersDiff(
+                                summary.rates,
+                                effectiveOrigRates,
+                                prop.rates,
+                                prop.currency || orig.currency,
+                                hasPrecomputedSummary
+                              )}
+                        </>
+                      )}
 
                       {(unchangedSpecs.length > 0 || unchangedConditions.length > 0) && (
                         <div
