@@ -6,6 +6,13 @@ import { requireAuth } from '@/lib/api/middleware';
 import { rateLimit, getRateLimitHeaders } from '@/lib/api/rate-limit';
 import { categoryService } from '@/services/categories';
 import { purgePublicCache, PUBLIC_EDGE_CACHE_CONTROL } from '@/lib/cache/purgePublicCache';
+import {
+    createCategoryAsAdmin,
+    isForbiddenAuthResult,
+    parseCategoryCreatePayload,
+    ReferenceCatalogConflictError,
+    ReferenceCatalogValidationError,
+} from '@/lib/api/reference-catalog';
 
 /**
  * GET /api/v1/categories
@@ -37,13 +44,24 @@ export async function GET(request: NextRequest) {
             response.headers.set(key, value);
         });
 
-        // Cache read-only categories for 24 hours at edge
-        response.headers.set('Cache-Control', PUBLIC_EDGE_CACHE_CONTROL);
+        // Bypass edge cache for admin callers or explicit cache-bust requests;
+        // otherwise cache read-only categories for 24 hours at edge.
+        const bypassEdgeCache =
+            auth.apiKeyType === 'admin' ||
+            request.nextUrl.searchParams.get('nocache') === '1' ||
+            Boolean(request.headers.get('cache-control')?.toLowerCase().includes('no-cache'));
+
+        response.headers.set(
+            'Cache-Control',
+            bypassEdgeCache ? 'no-store' : PUBLIC_EDGE_CACHE_CONTROL
+        );
         response.headers.set('Vary', 'Authorization');
 
         return response;
     } catch (error) {
-        console.error('Error fetching categories:', error);
+        console.error('Error fetching categories:', {
+            message: error instanceof Error ? error.message : 'Unknown error',
+        });
         return errors.internal('Failed to fetch categories');
     }
 }
@@ -62,32 +80,37 @@ export async function POST(request: NextRequest) {
     // Auth check - require admin permission
     const auth = await requireAuth(request, 'system.manage');
     if (!auth.authorized) {
-        return auth.error === 'Insufficient permissions' ? errors.forbidden() : errors.unauthorized();
+        return isForbiddenAuthResult(auth) ? errors.forbidden() : errors.unauthorized();
+    }
+
+    let rawBody: unknown;
+    try {
+        rawBody = await request.json();
+    } catch {
+        return errors.badRequest('Invalid JSON request body');
     }
 
     try {
-        const body = await request.json();
-
-        // Validate required fields
-        if (!body.name) {
-            return errors.badRequest('Category name is required');
-        }
-
-        // Check if category name already exists
-        const exists = await categoryService.categoryNameExists(body.name);
-        if (exists) {
-            return errors.badRequest('A category with this name already exists');
-        }
-
-        const category = await categoryService.createCategory(body);
+        const payload = parseCategoryCreatePayload(rawBody);
+        const category = await createCategoryAsAdmin(payload);
         purgePublicCache();
 
-        return successResponse(category, undefined, 201);
+        const response = successResponse(category, undefined, 201);
+        response.headers.set('Cache-Control', 'no-store');
+        return response;
     } catch (error) {
-        console.error('Error creating category:', error);
-        if (error instanceof Error) {
-            return errors.badRequest(error.message);
+        if (error instanceof ReferenceCatalogValidationError) {
+            return errors.badRequest(error.message, error.details);
         }
+        if (error instanceof ReferenceCatalogConflictError) {
+            return errors.conflict(error.message, error.details);
+        }
+
+        const safeError = error as { code?: string; message?: string } | null;
+        console.error('Error creating category:', {
+            code: safeError?.code,
+            message: safeError?.message ?? 'Unknown error',
+        });
         return errors.internal('Failed to create category');
     }
 }

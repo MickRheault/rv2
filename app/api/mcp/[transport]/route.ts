@@ -13,12 +13,24 @@
 import type { AuthInfo } from '@modelcontextprotocol/sdk/server/auth/types.js';
 import { createMcpHandler, withMcpAuth } from 'mcp-handler';
 import { z } from 'zod';
+import {
+    parseBrandCreatePayload,
+    parseCategoryCreatePayload,
+} from '@/lib/api/reference-catalog';
 
-const API_BASE_URL = process.env.NEXT_PUBLIC_SITE_URL
-    ? `${process.env.NEXT_PUBLIC_SITE_URL}/api/v1`
-    : 'http://localhost:3000/api/v1';
-const MCP_KEY_READ_ONLY = process.env.MCP_KEY_READ_ONLY || '';
-const MCP_KEY_ADMIN = process.env.MCP_KEY_ADMIN || '';
+function getApiBaseUrl(): string {
+    return process.env.NEXT_PUBLIC_SITE_URL
+        ? `${process.env.NEXT_PUBLIC_SITE_URL}/api/v1`
+        : 'http://localhost:3000/api/v1';
+}
+
+function getMcpKeyReadOnly(): string {
+    return process.env.MCP_KEY_READ_ONLY || '';
+}
+
+function getMcpKeyAdmin(): string {
+    return process.env.MCP_KEY_ADMIN || '';
+}
 
 // Helper to determine access level from authInfo
 function getAccessLevel(authInfo?: AuthInfo): 'admin' | 'public' {
@@ -27,7 +39,7 @@ function getAccessLevel(authInfo?: AuthInfo): 'admin' | 'public' {
 }
 
 function getApiKey(authInfo?: AuthInfo): string {
-    return getAccessLevel(authInfo) === 'admin' ? MCP_KEY_ADMIN : MCP_KEY_READ_ONLY;
+    return getAccessLevel(authInfo) === 'admin' ? getMcpKeyAdmin() : getMcpKeyReadOnly();
 }
 
 
@@ -92,7 +104,7 @@ function parseJsonArrayInput(
 
 // API client for internal calls
 async function apiGet(endpoint: string, apiKey: string, params?: Record<string, string>) {
-    const url = new URL(`${API_BASE_URL}${endpoint}`);
+    const url = new URL(`${getApiBaseUrl()}${endpoint}`);
     if (params) {
         Object.entries(params).forEach(([k, v]) => {
             if (v !== undefined && v !== '') url.searchParams.set(k, v);
@@ -101,7 +113,7 @@ async function apiGet(endpoint: string, apiKey: string, params?: Record<string, 
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
 
-    const response = await fetch(url.toString(), { method: 'GET', headers });
+    const response = await fetch(url.toString(), { method: 'GET', headers, cache: 'no-store' });
     if (!response.ok) await handleApiError(response, `API error: ${response.status}`);
     return response.json();
 }
@@ -112,7 +124,7 @@ async function apiPost(endpoint: string, apiKey: string, body: unknown) {
     };
     if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
 
-    const response = await fetch(`${API_BASE_URL}${endpoint}`, {
+    const response = await fetch(`${getApiBaseUrl()}${endpoint}`, {
         method: 'POST',
         headers,
         body: JSON.stringify(body),
@@ -126,10 +138,11 @@ async function apiPut(endpoint: string, apiKey: string, body: unknown) {
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
 
-    const response = await fetch(`${API_BASE_URL}${endpoint}`, {
+    const response = await fetch(`${getApiBaseUrl()}${endpoint}`, {
         method: 'PUT',
         headers,
         body: JSON.stringify(body),
+        cache: 'no-store',
     });
     if (!response.ok) await handleApiError(response, `API error: ${response.status}`);
     return response.json();
@@ -139,7 +152,7 @@ async function apiDelete(endpoint: string, apiKey: string) {
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
 
-    const response = await fetch(`${API_BASE_URL}${endpoint}`, { method: 'DELETE', headers });
+    const response = await fetch(`${getApiBaseUrl()}${endpoint}`, { method: 'DELETE', headers, cache: 'no-store' });
     if (!response.ok) await handleApiError(response, `API error: ${response.status}`);
     return response.json();
 }
@@ -258,7 +271,7 @@ const handler = createMcpHandler(
             },
             withToolErrorHandling(async (_params, extra) => {
                 const apiKey = getApiKey(extra.authInfo);
-                const result = await apiGet('/brands', apiKey);
+                const result = await apiGet('/brands', apiKey, { nocache: '1' });
                 return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
             })
         );
@@ -272,7 +285,7 @@ const handler = createMcpHandler(
             },
             withToolErrorHandling(async (_params, extra) => {
                 const apiKey = getApiKey(extra.authInfo);
-                const result = await apiGet('/categories', apiKey);
+                const result = await apiGet('/categories', apiKey, { nocache: '1' });
                 return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
             })
         );
@@ -313,7 +326,7 @@ const handler = createMcpHandler(
                 inputSchema: {},
             },
             withToolErrorHandling(async (_params, _extra) => {
-                const result = await apiGet('/condition-types', MCP_KEY_READ_ONLY);
+                const result = await apiGet('/condition-types', getMcpKeyReadOnly());
                 return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
             })
         );
@@ -326,7 +339,7 @@ const handler = createMcpHandler(
                 inputSchema: {},
             },
             withToolErrorHandling(async (_params, _extra) => {
-                const result = await apiGet('/features', MCP_KEY_READ_ONLY);
+                const result = await apiGet('/features', getMcpKeyReadOnly());
                 return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
             })
         );
@@ -335,6 +348,47 @@ const handler = createMcpHandler(
         // ADMIN-ONLY TOOLS
         // Note: These check authInfo at runtime
         // ============================================
+
+        server.registerTool(
+            'create_brand',
+            {
+                title: 'Create Brand',
+                description: 'Create a new canonical motorcycle brand in reference data (requires admin key). Does not publish inventory or bypass Change Proposal review.',
+                inputSchema: {
+                    name: z.string().describe('Canonical motorcycle brand name (e.g., "Honda", "Beta")'),
+                },
+            },
+            withToolErrorHandling(async (params, extra) => {
+                if (getAccessLevel(extra.authInfo) !== 'admin') {
+                    return { content: [{ type: 'text', text: 'Error: Admin access required' }], isError: true };
+                }
+
+                const payload = parseBrandCreatePayload(params);
+                const result = await apiPost('/brands', getMcpKeyAdmin(), payload);
+                return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+            })
+        );
+
+        server.registerTool(
+            'create_category',
+            {
+                title: 'Create Category',
+                description: 'Create a new canonical motorcycle category in reference data (requires admin key). Does not publish inventory or bypass Change Proposal review.',
+                inputSchema: {
+                    name: z.string().describe('Canonical motorcycle category name (e.g., "Scooter", "Trials")'),
+                    description: z.string().nullable().optional().describe('Optional category description'),
+                },
+            },
+            withToolErrorHandling(async (params, extra) => {
+                if (getAccessLevel(extra.authInfo) !== 'admin') {
+                    return { content: [{ type: 'text', text: 'Error: Admin access required' }], isError: true };
+                }
+
+                const payload = parseCategoryCreatePayload(params);
+                const result = await apiPost('/categories', getMcpKeyAdmin(), payload);
+                return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+            })
+        );
 
         server.registerTool(
             'create_motorcycle',
@@ -398,14 +452,14 @@ const handler = createMcpHandler(
                     body.rental_offers = parsed.value;
                 }
 
-                const result = await apiPost('/motorcycles', MCP_KEY_ADMIN, body);
+                const result = await apiPost('/motorcycles', getMcpKeyAdmin(), body);
                 const motorcycleId = result?.data?.id;
 
                 // Set structured conditions if provided
                 if (conditions && motorcycleId) {
                     try {
                         const parsed = JSON.parse(conditions);
-                        await apiPut(`/motorcycles/${motorcycleId}/conditions`, MCP_KEY_ADMIN, { conditions: parsed });
+                        await apiPut(`/motorcycles/${motorcycleId}/conditions`, getMcpKeyAdmin(), { conditions: parsed });
                     } catch (e: any) {
                         return { content: [{ type: 'text', text: `Motorcycle created but conditions failed: ${e.message}` }], isError: true };
                     }
@@ -414,7 +468,7 @@ const handler = createMcpHandler(
                 // Set features if provided
                 if (feature_ids && feature_ids.length > 0 && motorcycleId) {
                     try {
-                        await apiPut(`/motorcycles/${motorcycleId}/features`, MCP_KEY_ADMIN, { feature_ids });
+                        await apiPut(`/motorcycles/${motorcycleId}/features`, getMcpKeyAdmin(), { feature_ids });
                     } catch (e: any) {
                         return { content: [{ type: 'text', text: `Motorcycle created but features failed: ${e.message}` }], isError: true };
                     }
@@ -487,13 +541,13 @@ const handler = createMcpHandler(
                     body.rental_offers = parsed.value;
                 }
 
-                const result = await apiPut(`/motorcycles/${id}`, MCP_KEY_ADMIN, body);
+                const result = await apiPut(`/motorcycles/${id}`, getMcpKeyAdmin(), body);
 
                 // Set structured conditions if provided
                 if (conditions) {
                     try {
                         const parsed = JSON.parse(conditions);
-                        await apiPut(`/motorcycles/${id}/conditions`, MCP_KEY_ADMIN, { conditions: parsed });
+                        await apiPut(`/motorcycles/${id}/conditions`, getMcpKeyAdmin(), { conditions: parsed });
                     } catch (e: any) {
                         return { content: [{ type: 'text', text: `Motorcycle updated but conditions failed: ${e.message}` }], isError: true };
                     }
@@ -502,7 +556,7 @@ const handler = createMcpHandler(
                 // Set features if provided
                 if (feature_ids && feature_ids.length > 0) {
                     try {
-                        await apiPut(`/motorcycles/${id}/features`, MCP_KEY_ADMIN, { feature_ids });
+                        await apiPut(`/motorcycles/${id}/features`, getMcpKeyAdmin(), { feature_ids });
                     } catch (e: any) {
                         return { content: [{ type: 'text', text: `Motorcycle updated but features failed: ${e.message}` }], isError: true };
                     }
@@ -525,7 +579,7 @@ const handler = createMcpHandler(
                 if (getAccessLevel(extra.authInfo) !== 'admin') {
                     return { content: [{ type: 'text', text: 'Error: Admin access required' }], isError: true };
                 }
-                const result = await apiDelete(`/motorcycles/${id}`, MCP_KEY_ADMIN);
+                const result = await apiDelete(`/motorcycles/${id}`, getMcpKeyAdmin());
                 return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
             })
         );
@@ -567,13 +621,13 @@ const handler = createMcpHandler(
                 };
                 if (address) body.full_address = address;
 
-                const result = await apiPost('/shops', MCP_KEY_ADMIN, body);
+                const result = await apiPost('/shops', getMcpKeyAdmin(), body);
                 const shopId = result?.data?.id;
 
                 // Set inclusions if provided
                 if (inclusions && inclusions.length > 0 && shopId) {
                     try {
-                        await apiPut(`/shops/${shopId}/inclusions`, MCP_KEY_ADMIN, { inclusions });
+                        await apiPut(`/shops/${shopId}/inclusions`, getMcpKeyAdmin(), { inclusions });
                     } catch (e: any) {
                         return { content: [{ type: 'text', text: `Shop created but inclusions failed: ${e.message}` }], isError: true };
                     }
@@ -583,7 +637,7 @@ const handler = createMcpHandler(
                 if (conditions && shopId) {
                     try {
                         const parsed = JSON.parse(conditions);
-                        await apiPut(`/shops/${shopId}/conditions`, MCP_KEY_ADMIN, { conditions: parsed });
+                        await apiPut(`/shops/${shopId}/conditions`, getMcpKeyAdmin(), { conditions: parsed });
                     } catch (e: any) {
                         return { content: [{ type: 'text', text: `Shop created but conditions failed: ${e.message}` }], isError: true };
                     }
@@ -629,12 +683,12 @@ const handler = createMcpHandler(
                 const body: Record<string, any> = { ...rest };
                 if (address !== undefined) body.full_address = address;
 
-                const result = await apiPut(`/shops/${id}`, MCP_KEY_ADMIN, body);
+                const result = await apiPut(`/shops/${id}`, getMcpKeyAdmin(), body);
 
                 // Replace inclusions if provided
                 if (inclusions) {
                     try {
-                        await apiPut(`/shops/${id}/inclusions`, MCP_KEY_ADMIN, { inclusions });
+                        await apiPut(`/shops/${id}/inclusions`, getMcpKeyAdmin(), { inclusions });
                     } catch (e: any) {
                         return { content: [{ type: 'text', text: `Shop updated but inclusions failed: ${e.message}` }], isError: true };
                     }
@@ -644,7 +698,7 @@ const handler = createMcpHandler(
                 if (conditions) {
                     try {
                         const parsed = JSON.parse(conditions);
-                        await apiPut(`/shops/${id}/conditions`, MCP_KEY_ADMIN, { conditions: parsed });
+                        await apiPut(`/shops/${id}/conditions`, getMcpKeyAdmin(), { conditions: parsed });
                     } catch (e: any) {
                         return { content: [{ type: 'text', text: `Shop updated but conditions failed: ${e.message}` }], isError: true };
                     }
@@ -667,7 +721,7 @@ const handler = createMcpHandler(
                 if (getAccessLevel(extra.authInfo) !== 'admin') {
                     return { content: [{ type: 'text', text: 'Error: Admin access required' }], isError: true };
                 }
-                const result = await apiDelete(`/shops/${id}`, MCP_KEY_ADMIN);
+                const result = await apiDelete(`/shops/${id}`, getMcpKeyAdmin());
                 return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
             })
         );
@@ -689,7 +743,7 @@ const handler = createMcpHandler(
                 if (getAccessLevel(extra.authInfo) !== 'admin') {
                     return { content: [{ type: 'text', text: 'Error: Admin access required' }], isError: true };
                 }
-                const result = await apiPut(`/shops/${shop_id}/inclusions`, MCP_KEY_ADMIN, { inclusions });
+                const result = await apiPut(`/shops/${shop_id}/inclusions`, getMcpKeyAdmin(), { inclusions });
                 return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
             })
         );
@@ -710,7 +764,7 @@ const handler = createMcpHandler(
                 }
                 try {
                     const parsed = JSON.parse(conditions);
-                    const result = await apiPut(`/shops/${shop_id}/conditions`, MCP_KEY_ADMIN, { conditions: parsed });
+                    const result = await apiPut(`/shops/${shop_id}/conditions`, getMcpKeyAdmin(), { conditions: parsed });
                     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
                 } catch (e: any) {
                     return { content: [{ type: 'text', text: `Error: ${e.message}` }], isError: true };
@@ -734,7 +788,7 @@ const handler = createMcpHandler(
                 }
                 try {
                     const parsed = JSON.parse(conditions);
-                    const result = await apiPut(`/motorcycles/${motorcycle_id}/conditions`, MCP_KEY_ADMIN, { conditions: parsed });
+                    const result = await apiPut(`/motorcycles/${motorcycle_id}/conditions`, getMcpKeyAdmin(), { conditions: parsed });
                     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
                 } catch (e: any) {
                     return { content: [{ type: 'text', text: `Error: ${e.message}` }], isError: true };
@@ -758,7 +812,7 @@ const handler = createMcpHandler(
                 }
                 const parsed = parseJsonArrayInput(offers, 'offers');
                 if ('error' in parsed) return parsed.error;
-                const result = await apiPut(`/motorcycles/${motorcycle_id}/offers`, MCP_KEY_ADMIN, { offers: parsed.value });
+                const result = await apiPut(`/motorcycles/${motorcycle_id}/offers`, getMcpKeyAdmin(), { offers: parsed.value });
                 return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
             })
         );
@@ -779,7 +833,7 @@ const handler = createMcpHandler(
                 }
                 try {
                     const parsed = JSON.parse(rate_tiers);
-                    const result = await apiPut(`/motorcycles/${motorcycle_id}/rate-tiers`, MCP_KEY_ADMIN, { rate_tiers: parsed });
+                    const result = await apiPut(`/motorcycles/${motorcycle_id}/rate-tiers`, getMcpKeyAdmin(), { rate_tiers: parsed });
                     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
                 } catch (e: any) {
                     return { content: [{ type: 'text', text: `Error: ${e.message}` }], isError: true };
@@ -801,7 +855,7 @@ const handler = createMcpHandler(
                 if (getAccessLevel(extra.authInfo) !== 'admin') {
                     return { content: [{ type: 'text', text: 'Error: Admin access required' }], isError: true };
                 }
-                const result = await apiPut(`/motorcycles/${motorcycle_id}/features`, MCP_KEY_ADMIN, { feature_ids });
+                const result = await apiPut(`/motorcycles/${motorcycle_id}/features`, getMcpKeyAdmin(), { feature_ids });
                 return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
             })
         );
@@ -829,8 +883,11 @@ const verifyToken = async (
         return undefined;
     }
 
+    const adminKey = getMcpKeyAdmin();
+    const readOnlyKey = getMcpKeyReadOnly();
+
     // Check if it's the admin key
-    if (key === MCP_KEY_ADMIN) {
+    if (adminKey && key === adminKey) {
         return {
             token: key,
             scopes: ['read', 'write'],
@@ -840,7 +897,7 @@ const verifyToken = async (
     }
 
     // Check if it's the public key (treat as read-only)
-    if (key === MCP_KEY_READ_ONLY) {
+    if (readOnlyKey && key === readOnlyKey) {
         return {
             token: key,
             scopes: ['read'],

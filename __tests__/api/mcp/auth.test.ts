@@ -98,6 +98,8 @@ describe('MCP Endpoint Access Control', () => {
     describe('Admin-only tools', () => {
         it('should require admin access', () => {
             const adminTools = [
+                'create_brand',
+                'create_category',
                 'create_motorcycle',
                 'update_motorcycle',
                 'delete_motorcycle',
@@ -107,7 +109,7 @@ describe('MCP Endpoint Access Control', () => {
             ];
 
             // Verify tool names are defined
-            expect(adminTools.length).toBe(6);
+            expect(adminTools.length).toBe(8);
             adminTools.forEach(tool => {
                 expect(tool).toMatch(/^(create|update|delete)_/);
             });
