@@ -1,21 +1,101 @@
+import { hasUserConsented, isAnalyticsAllowed } from './consent';
+
+const PLACEHOLDER_GA_ID = 'G-PLACEHOLDER123';
+
 // Google Analytics 4 configuration and utilities
 export const GA_TRACKING_ID = process.env.NEXT_PUBLIC_GA4_TRACKING_ID;
 
-// Check if GA4 is enabled (has tracking ID and not placeholder)
-export const isGAEnabled = GA_TRACKING_ID && GA_TRACKING_ID !== 'G-PLACEHOLDER123';
+// Dynamic helper so runtime/test env changes are respected
+export const getGATrackingId = (): string | undefined => {
+  const id = process.env.NEXT_PUBLIC_GA4_TRACKING_ID?.trim();
+  if (!id || id === PLACEHOLDER_GA_ID) {
+    return undefined;
+  }
+  return id;
+};
 
-// Initialize Google Analytics
-export const gtag = (...args: any[]) => {
-  if (typeof window !== 'undefined' && (window as any).gtag) {
-    (window as any).gtag(...args);
+// Check if GA4 is enabled (has tracking ID and not placeholder)
+export const isGAEnabled = Boolean(getGATrackingId());
+
+export const isGATrackingConfigured = (): boolean => Boolean(getGATrackingId());
+
+export const getGADisableKey = (trackingId: string): string => `ga-disable-${trackingId}`;
+
+type AnalyticsWindow = Window &
+  typeof globalThis & {
+    gtag?: (...args: unknown[]) => void;
+    [key: string]: unknown;
+  };
+
+// Synchronize Google Analytics runtime disable switch and Consent Mode state
+export const syncGAConsentState = (allowed: boolean): void => {
+  if (typeof window === 'undefined') return;
+  const analyticsWindow = window as AnalyticsWindow;
+
+  const trackingId = getGATrackingId();
+  if (trackingId) {
+    try {
+      analyticsWindow[getGADisableKey(trackingId)] = !allowed;
+    } catch {
+      // Never throw on analytics state sync
+    }
+  }
+
+  try {
+    if (typeof analyticsWindow.gtag === 'function') {
+      analyticsWindow.gtag('consent', 'update', {
+        analytics_storage: allowed ? 'granted' : 'denied',
+      });
+    }
+  } catch {
+    // Never throw on analytics consent update
+  }
+};
+
+// Check whether GA4 events are permitted right now (configuration + live opt-in consent)
+export const canSendAnalytics = (): boolean => {
+  if (typeof window === 'undefined') return false;
+  const analyticsWindow = window as AnalyticsWindow;
+
+  const trackingId = getGATrackingId();
+  if (!trackingId) return false;
+
+  try {
+    if (!hasUserConsented() || !isAnalyticsAllowed()) {
+      return false;
+    }
+
+    if (analyticsWindow[getGADisableKey(trackingId)] === true) {
+      return false;
+    }
+
+    return typeof analyticsWindow.gtag === 'function';
+  } catch {
+    return false;
+  }
+};
+
+// Consent-gated, crash-safe wrapper around window.gtag
+export const gtag = (...args: unknown[]): boolean => {
+  if (!canSendAnalytics()) {
+    return false;
+  }
+
+  try {
+    const analyticsWindow = window as AnalyticsWindow;
+    analyticsWindow.gtag?.(...args);
+    return true;
+  } catch {
+    return false;
   }
 };
 
 // Page view tracking
 export const pageview = (url: string) => {
-  if (!isGAEnabled) return;
-  
-  gtag('config', GA_TRACKING_ID, {
+  const trackingId = getGATrackingId();
+  if (!trackingId) return;
+
+  gtag('config', trackingId, {
     page_location: url,
   });
 };
@@ -32,9 +112,9 @@ export const event = ({
   category: string;
   label?: string;
   value?: number;
-  custom_parameters?: Record<string, any>;
+  custom_parameters?: Record<string, unknown>;
 }) => {
-  if (!isGAEnabled) return;
+  if (!isGATrackingConfigured()) return;
 
   gtag('event', action, {
     event_category: category,

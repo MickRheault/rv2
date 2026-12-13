@@ -51,6 +51,7 @@ export default function CountryShopsGrid({ shops, countryDisplayName, isLoading 
               key={shop.id}
               shop={shop}
               premium={shop.premium}
+              trackingPlacement="country_grid"
             />
           ))}
         </div>

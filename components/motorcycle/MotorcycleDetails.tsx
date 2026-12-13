@@ -9,17 +9,25 @@ import {
   ShieldCheckIcon,
   PhoneIcon,
   GlobeAltIcon,
+  ChatBubbleLeftRightIcon,
+  EnvelopeIcon,
   ArrowTopRightOnSquareIcon,
   DocumentTextIcon,
   CurrencyDollarIcon
 } from '@heroicons/react/24/outline'
 import { StarIcon as StarSolid } from '@heroicons/react/24/solid'
-import { Card, CardHeader, CardTitle, CardContent, Badge, Button } from '@/components/ui'
+import { Card, CardHeader, CardTitle, CardContent, Badge, Button, buttonVariants } from '@/components/ui'
 import { FlagButton } from '@/components/common/FlagButton'
 import { MotorcycleWithDetails } from '@/services/motorcycles'
 import { isMotorcycleAvailable } from '@/services/shops'
 import { getShopUrl } from '@/lib/utils/urls'
 import { formatMotorcycleYear } from '@/lib/utils'
+import {
+  isMiddleClickActivation,
+  resolveShopContactActions,
+  trackClassifiedShopAction,
+  type ShopContactAction,
+} from '@/lib/analytics/referrals'
 import {
   formatBillingIncrementPhrase,
   formatCalendarEligibilityLabel,
@@ -151,6 +159,38 @@ export default function MotorcycleDetails({
     ? ` (${formatCalendarEligibilityLabel(headlineOffer.calendarEligibility, 'short')})`
     : ''
   const fallbackCurrency = rental_rate_currency || headlineOffer?.currency || null
+  const shopContactActions = resolveShopContactActions({
+    phone: rental_shops?.phone,
+    website: rental_shops?.website,
+  })
+  const phoneDisplayAction = shopContactActions.find(
+    (action) => action.classification.kind === 'referral' && action.classification.channel === 'phone'
+  )
+
+  const renderContactActionIcon = (action: ShopContactAction) => {
+    if (action.classification.kind === 'map') {
+      return <MapPinIcon className="w-4 h-4 flex-shrink-0" aria-hidden="true" />
+    }
+    switch (action.classification.channel) {
+      case 'phone':
+        return <PhoneIcon className="w-4 h-4 flex-shrink-0" aria-hidden="true" />
+      case 'messaging':
+        return <ChatBubbleLeftRightIcon className="w-4 h-4 flex-shrink-0" aria-hidden="true" />
+      case 'email':
+        return <EnvelopeIcon className="w-4 h-4 flex-shrink-0" aria-hidden="true" />
+      default:
+        return <GlobeAltIcon className="w-4 h-4 flex-shrink-0" aria-hidden="true" />
+    }
+  }
+
+  const handleShopActionActivation = (action: ShopContactAction) => {
+    trackClassifiedShopAction(action.classification, {
+      shopId: rental_shops?.id,
+      surface: 'bike_listing',
+      placement: 'shop_sidebar',
+      listingId: motorcycle.id,
+    })
+  }
 
   return (
     <div className="space-y-6">
@@ -472,41 +512,60 @@ export default function MotorcycleDetails({
                 </div>
               )}
 
-              <div className="space-y-2">
-                {rental_shops?.phone && (
-                  <div className="flex items-center gap-2 text-sm">
-                    <PhoneIcon className="w-4 h-4 text-gray-500" />
-                    <a href={`tel:${rental_shops.phone}`} className="text-blue-600 hover:underline">
-                      {rental_shops.phone}
-                    </a>
-                  </div>
-                )}
-                {rental_shops?.website && (
-                  <div className="flex items-center gap-2 text-sm">
-                    <GlobeAltIcon className="w-4 h-4 text-gray-500" />
-                    <a
-                      href={rental_shops.website}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-blue-600 hover:underline flex items-center gap-1"
-                    >
-                      Visit Website
-                      <ArrowTopRightOnSquareIcon className="w-3 h-3" />
-                    </a>
-                  </div>
-                )}
-              </div>
+              {phoneDisplayAction && (
+                <div className="flex items-center gap-2 text-sm text-gray-600">
+                  <PhoneIcon className="w-4 h-4 text-gray-500 flex-shrink-0" aria-hidden="true" />
+                  <span>{phoneDisplayAction.displayText}</span>
+                </div>
+              )}
 
-              <div className="pt-4 space-y-2">
-                <Link href={rental_shops ? getShopUrl(rental_shops) : '#'}>
-                  <Button className="w-full">
+              {shopContactActions.length > 0 && (
+                <div className="pt-2 space-y-2.5">
+                  {shopContactActions.map((action, index) => (
+                    <a
+                      key={`${action.source}-${action.href}`}
+                      href={action.href}
+                      target={action.external ? '_blank' : undefined}
+                      rel={action.external ? 'noopener noreferrer' : undefined}
+                      onClick={() => handleShopActionActivation(action)}
+                      onAuxClick={(e) => {
+                        if (isMiddleClickActivation(e)) {
+                          handleShopActionActivation(action)
+                        }
+                      }}
+                      className={buttonVariants({
+                        variant: index === 0 ? 'primary' : 'outline',
+                        fullWidth: true,
+                        className:
+                          index === 0
+                            ? 'gap-2'
+                            : 'gap-2 border-blue-600 text-blue-700 hover:bg-blue-50 hover:border-blue-700',
+                      })}
+                    >
+                      {renderContactActionIcon(action)}
+                      <span>{action.actionLabel}</span>
+                      {action.external && (
+                        <ArrowTopRightOnSquareIcon className="w-3.5 h-3.5 flex-shrink-0" aria-hidden="true" />
+                      )}
+                    </a>
+                  ))}
+                </div>
+              )}
+
+              {rental_shops && (
+                <div className={shopContactActions.length > 0 ? 'pt-3 border-t border-gray-100' : 'pt-2'}>
+                  <Link
+                    href={getShopUrl(rental_shops)}
+                    className={buttonVariants({
+                      variant: 'ghost',
+                      fullWidth: true,
+                      className: 'border border-gray-200 text-gray-700',
+                    })}
+                  >
                     View Shop Details
-                  </Button>
-                </Link>
-                <Button variant="outline" className="w-full">
-                  Contact Shop
-                </Button>
-              </div>
+                  </Link>
+                </div>
+              )}
             </CardContent>
           </Card>
 

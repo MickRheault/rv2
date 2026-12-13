@@ -3,33 +3,30 @@
 import { useEffect, useState } from 'react';
 import { GoogleAnalytics as GA } from '@next/third-parties/google';
 import { isAnalyticsAllowed, hasUserConsented } from '@/lib/analytics/consent';
-import { GA_TRACKING_ID, isGAEnabled } from '@/lib/analytics/gtag';
+import { getGATrackingId, syncGAConsentState } from '@/lib/analytics/gtag';
 
 export default function GoogleAnalytics() {
   const [shouldLoadGA, setShouldLoadGA] = useState(false);
+  const trackingId = getGATrackingId();
 
   useEffect(() => {
-    // Function to check consent and update GA loading state
+    // Function to check consent and update GA loading and runtime disable state
     const checkConsent = () => {
-      if (!isGAEnabled) {
+      const currentTrackingId = getGATrackingId();
+      if (!currentTrackingId) {
         setShouldLoadGA(false);
         return;
       }
 
-      // If user hasn't consented yet, don't load GA
-      if (!hasUserConsented()) {
-        setShouldLoadGA(false);
-        return;
-      }
-
-      // If user has consented and allows analytics, load GA
-      setShouldLoadGA(isAnalyticsAllowed());
+      const allowed = hasUserConsented() && isAnalyticsAllowed();
+      syncGAConsentState(allowed);
+      setShouldLoadGA(allowed);
     };
 
     // Check consent on mount
     checkConsent();
 
-    // Listen for consent changes
+    // Listen for consent changes (opt-in, decline, or mid-session revocation)
     const handleConsentChange = () => {
       checkConsent();
     };
@@ -42,13 +39,13 @@ export default function GoogleAnalytics() {
   }, []);
 
   // Don't render anything if GA is not enabled or consent not given
-  if (!isGAEnabled || !shouldLoadGA) {
+  if (!trackingId || !shouldLoadGA) {
     return null;
   }
 
   return (
     <GA 
-      gaId={GA_TRACKING_ID!} 
+      gaId={trackingId} 
       dataLayerName="dataLayer"
     />
   );
@@ -60,7 +57,9 @@ export function useAnalytics() {
 
   useEffect(() => {
     const checkTrackingPermission = () => {
-      const canTrackAnalytics = Boolean(isGAEnabled && hasUserConsented() && isAnalyticsAllowed());
+      const canTrackAnalytics = Boolean(
+        getGATrackingId() && hasUserConsented() && isAnalyticsAllowed()
+      );
       setCanTrack(canTrackAnalytics);
     };
 

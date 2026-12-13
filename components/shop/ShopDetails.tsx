@@ -7,6 +7,8 @@ import {
   MapPinIcon,
   PhoneIcon,
   GlobeAltIcon,
+  ChatBubbleLeftRightIcon,
+  EnvelopeIcon,
   ArrowTopRightOnSquareIcon,
   CheckIcon,
   TruckIcon,
@@ -15,7 +17,7 @@ import {
   DocumentTextIcon
 } from '@heroicons/react/24/outline'
 import { StarIcon as StarSolid } from '@heroicons/react/24/solid'
-import { Card, CardHeader, CardTitle, CardContent, Badge, Button } from '@/components/ui'
+import { Card, CardHeader, CardTitle, CardContent, Badge, buttonVariants } from '@/components/ui'
 import MotorcycleTable from '@/components/motorcycle/MotorcycleTable'
 import { ShopWithMotorcycles } from '@/services/shops'
 import type { PublicShopReviewTeaser } from '@/services/shop-reviews'
@@ -24,6 +26,13 @@ import MotorcycleCard from '@/components/motorcycle/MotorcycleCard'
 import GoogleMap from './GoogleMap'
 import { PremiumFeatureConfig } from '@/types/premium-listings'
 import { formatCurrency, formatEngineCapacity } from '@/lib/utils'
+import {
+  isMiddleClickActivation,
+  resolveShopContactActions,
+  trackClassifiedShopAction,
+  type ReferralPlacement,
+  type ShopContactAction,
+} from '@/lib/analytics/referrals'
 
 interface ShopDetailsProps {
   shop: ShopWithMotorcycles
@@ -70,6 +79,33 @@ export default function ShopDetails({ shop, premium, shopReviews = [] }: ShopDet
   }
 
   // Operational status badge removed per UI cleanup
+  const contactActions = resolveShopContactActions({ phone, website })
+  const phoneAction = contactActions.find((action) => action.source === 'phone')
+  const websiteAction = contactActions.find((action) => action.source === 'website')
+
+  const renderContactActionIcon = (action: ShopContactAction) => {
+    if (action.classification.kind === 'map') {
+      return <MapPinIcon className="w-4 h-4 flex-shrink-0" aria-hidden="true" />
+    }
+    switch (action.classification.channel) {
+      case 'phone':
+        return <PhoneIcon className="w-4 h-4 flex-shrink-0" aria-hidden="true" />
+      case 'messaging':
+        return <ChatBubbleLeftRightIcon className="w-4 h-4 flex-shrink-0" aria-hidden="true" />
+      case 'email':
+        return <EnvelopeIcon className="w-4 h-4 flex-shrink-0" aria-hidden="true" />
+      default:
+        return <GlobeAltIcon className="w-4 h-4 flex-shrink-0" aria-hidden="true" />
+    }
+  }
+
+  const handleContactActivation = (action: ShopContactAction, placement: ReferralPlacement) => {
+    trackClassifiedShopAction(action.classification, {
+      shopId: shop.id,
+      surface: 'shop_page',
+      placement,
+    })
+  }
 
   return (
     <div className="space-y-8">
@@ -130,33 +166,37 @@ export default function ShopDetails({ shop, premium, shopReviews = [] }: ShopDet
           </div>
 
           {/* Contact Actions */}
-          <div className="lg:min-w-[240px] space-y-4">
-            {phone && (
-              <a href={`tel:${phone}`} className="w-full">
-                <Button variant="primary" className="w-full flex items-center gap-2">
-                  <PhoneIcon className="w-4 h-4" />
-                  Call Shop
-                </Button>
-              </a>
-            )}
+          {contactActions.length > 0 && (
+            <div className="lg:min-w-[240px] flex flex-col gap-3">
+              {contactActions.map((action, index) => (
+                <a
+                  key={`${action.source}-${action.href}`}
+                  href={action.href}
+                  target={action.external ? '_blank' : undefined}
+                  rel={action.external ? 'noopener noreferrer' : undefined}
+                  onClick={() => handleContactActivation(action, 'header')}
+                  onAuxClick={(e) => {
+                    if (isMiddleClickActivation(e)) {
+                      handleContactActivation(action, 'header')
+                    }
+                  }}
+                  className={buttonVariants({
+                    variant: index === 0 ? 'primary' : 'outline',
+                    fullWidth: true,
+                    className: 'gap-2',
+                  })}
+                >
+                  {renderContactActionIcon(action)}
+                  <span>{action.actionLabel}</span>
+                  {action.external && (
+                    <ArrowTopRightOnSquareIcon className="w-3 h-3 flex-shrink-0" aria-hidden="true" />
+                  )}
+                </a>
+              ))}
 
-            {website && (
-              <a
-                href={website}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="w-full"
-              >
-                <Button variant="outline" className="w-full flex items-center gap-2">
-                  <GlobeAltIcon className="w-4 h-4" />
-                  Visit Website
-                  <ArrowTopRightOnSquareIcon className="w-3 h-3" />
-                </Button>
-              </a>
-            )}
-
-            {/* Removed Share Shop per UI cleanup */}
-          </div>
+              {/* Removed Share Shop per UI cleanup */}
+            </div>
+          )}
         </div>
         {/* GMR Editorial Reviews Teaser (only shown when published reviews exist) */}
         {shopReviews.length > 0 && (
@@ -352,6 +392,7 @@ export default function ShopDetails({ shop, premium, shopReviews = [] }: ShopDet
             </CardHeader>
             <CardContent>
               <GoogleMap
+                shopId={shop.id}
                 latitude={latitude}
                 longitude={longitude}
                 shopName={provider_name}
@@ -373,28 +414,48 @@ export default function ShopDetails({ shop, premium, shopReviews = [] }: ShopDet
                 <p className="text-gray-600 text-sm">{full_address}</p>
               </div>
 
-              {phone && (
+              {phoneAction && (
                 <div>
                   <h4 className="font-medium text-gray-900 mb-2">Phone</h4>
                   <a
-                    href={`tel:${phone}`}
+                    href={phoneAction.href}
+                    onClick={() => handleContactActivation(phoneAction, 'contact_info')}
+                    onAuxClick={(e) => {
+                      if (isMiddleClickActivation(e)) {
+                        handleContactActivation(phoneAction, 'contact_info')
+                      }
+                    }}
                     className="text-blue-600 hover:underline text-sm"
                   >
-                    {phone}
+                    {phoneAction.displayText}
                   </a>
                 </div>
               )}
 
-              {website && (
+              {websiteAction && (
                 <div>
-                  <h4 className="font-medium text-gray-900 mb-2">Website</h4>
+                  <h4 className="font-medium text-gray-900 mb-2">
+                    {websiteAction.classification.kind === 'referral' && websiteAction.classification.channel === 'messaging'
+                      ? 'Messaging'
+                      : websiteAction.classification.kind === 'referral' && websiteAction.classification.channel === 'social'
+                      ? 'Social'
+                      : websiteAction.classification.kind === 'map'
+                      ? 'Map'
+                      : 'Website'}
+                  </h4>
                   <a
-                    href={website}
-                    target="_blank"
-                    rel="noopener noreferrer"
+                    href={websiteAction.href}
+                    target={websiteAction.external ? '_blank' : undefined}
+                    rel={websiteAction.external ? 'noopener noreferrer' : undefined}
+                    onClick={() => handleContactActivation(websiteAction, 'contact_info')}
+                    onAuxClick={(e) => {
+                      if (isMiddleClickActivation(e)) {
+                        handleContactActivation(websiteAction, 'contact_info')
+                      }
+                    }}
                     className="text-blue-600 hover:underline text-sm break-all"
                   >
-                    {website.replace(/^https?:\/\//, '')}
+                    {websiteAction.displayText}
                   </a>
                 </div>
               )}

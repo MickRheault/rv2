@@ -6,6 +6,8 @@ import {
   MapPinIcon,
   PhoneIcon,
   GlobeAltIcon,
+  ChatBubbleLeftRightIcon,
+  EnvelopeIcon,
   HeartIcon,
   ClockIcon,
   TruckIcon,
@@ -19,6 +21,13 @@ import Button from '@/components/ui/Button'
 import { ShopWithDetails } from '@/services/shops'
 import { PremiumTier, PremiumStatus, PremiumFeatureConfig } from '@/types/premium-listings'
 import { getShopUrl } from '@/lib/utils/urls'
+import {
+  isMiddleClickActivation,
+  resolveShopContactActions,
+  trackClassifiedShopAction,
+  type ReferralPlacement,
+  type ShopContactAction,
+} from '@/lib/analytics/referrals'
 
 interface ShopCardProps {
   shop: ShopWithDetails
@@ -29,6 +38,7 @@ interface ShopCardProps {
   isFavorited?: boolean
   premium?: PremiumFeatureConfig
   className?: string
+  trackingPlacement?: ReferralPlacement
 }
 
 export default function ShopCard({ 
@@ -39,7 +49,8 @@ export default function ShopCard({
   onFavoriteToggle,
   isFavorited = false,
   premium,
-  className 
+  className,
+  trackingPlacement = 'card',
 }: ShopCardProps) {
   const [showAllInclusions, setShowAllInclusions] = useState(false)
   const router = useRouter()
@@ -61,6 +72,35 @@ export default function ShopCard({
   // Premium status
   const isPremium = premium?.isPremium ?? false
   const premiumType = premium?.premiumType ?? 'gold'
+
+  const contactActions = resolveShopContactActions({
+    phone: shop.phone,
+    website: shop.website,
+  })
+
+  const renderContactIcon = (action: ShopContactAction) => {
+    if (action.classification.kind === 'map') {
+      return <MapPinIcon className="w-4 h-4 flex-shrink-0" aria-hidden="true" />
+    }
+    switch (action.classification.channel) {
+      case 'phone':
+        return <PhoneIcon className="w-4 h-4 flex-shrink-0" aria-hidden="true" />
+      case 'messaging':
+        return <ChatBubbleLeftRightIcon className="w-4 h-4 flex-shrink-0" aria-hidden="true" />
+      case 'email':
+        return <EnvelopeIcon className="w-4 h-4 flex-shrink-0" aria-hidden="true" />
+      default:
+        return <GlobeAltIcon className="w-4 h-4 flex-shrink-0" aria-hidden="true" />
+    }
+  }
+
+  const handleContactActivation = (action: ShopContactAction) => {
+    trackClassifiedShopAction(action.classification, {
+      shopId: shop.id,
+      surface: 'shop_card',
+      placement: trackingPlacement,
+    })
+  }
   
 
 
@@ -252,35 +292,39 @@ export default function ShopCard({
           )}
 
           {/* Contact information */}
-          <div className="space-y-1">
-            {shop.phone && (
-              <div className="flex items-center space-x-2 text-sm text-gray-600">
-                <PhoneIcon className="w-4 h-4" />
-                <a 
-                  href={`tel:${shop.phone}`}
-                  className="hover:text-blue-600 transition-colors"
-                  onClick={(e) => e.stopPropagation()}
+          {contactActions.length > 0 && (
+            <div className="space-y-1">
+              {contactActions.map((action) => (
+                <div
+                  key={`${action.source}-${action.href}`}
+                  className="flex items-center space-x-2 text-sm text-gray-600"
                 >
-                  {shop.phone}
-                </a>
-              </div>
-            )}
-            
-            {shop.website && (
-              <div className="flex items-center space-x-2 text-sm text-gray-600">
-                <GlobeAltIcon className="w-4 h-4" />
-                <a 
-                  href={shop.website}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="hover:text-blue-600 transition-colors truncate"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  {shop.website.replace(/^https?:\/\//, '')}
-                </a>
-              </div>
-            )}
-          </div>
+                  {renderContactIcon(action)}
+                  <a
+                    href={action.href}
+                    target={action.external ? '_blank' : undefined}
+                    rel={action.external ? 'noopener noreferrer' : undefined}
+                    className={clsx(
+                      'hover:text-blue-600 transition-colors',
+                      action.external && 'truncate'
+                    )}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      handleContactActivation(action)
+                    }}
+                    onAuxClick={(e) => {
+                      if (isMiddleClickActivation(e)) {
+                        e.stopPropagation()
+                        handleContactActivation(action)
+                      }
+                    }}
+                  >
+                    {action.displayText}
+                  </a>
+                </div>
+              ))}
+            </div>
+          )}
 
           {/* Services and Inclusions removed per design update */}
 
