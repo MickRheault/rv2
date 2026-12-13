@@ -108,6 +108,21 @@ Keep reconciliation manual in v1 (no discrepancy dashboard or automated alerts):
    - In GA4 Exploration, filter strictly to `Event name = shop_referral_click` (exclude generic Enhanced Measurement `click` and `shop_map_click`).
 4. **Compare `ga4_eligible_clicks` against GA4 `Event count`:** Group both sides by `reporting_day`, `shop_id`, and `channel` / `referral_channel`. Compare GMR's **`ga4_eligible_clicks`** (not `total_clicks` when running in `all_traffic` mode) to GA4's raw `Event count`. When `all_traffic` mode is active, `total_clicks` includes declined clicks and answers a different question (overall volume vs. GA4 delivery), so a gap between `total_clicks` and GA4 is not proof of GA4 delivery failure.
 
+### Daily Discord Referral Recap via Hermes Agent (#260)
+
+Once the GMR tally is live, Hermes pulls the daily summary from RV2's existing Agent API (`/api/agent/referrals/recap`, authenticated with `Bearer AGENT_API_KEY`) and posts it to the configured GMR Discord channel — without relying on GA4 availability, the broader counting mode, or any new Vercel cron/webhook infrastructure:
+
+- **Endpoint:** `GET /api/agent/referrals/recap` (optional `?day=YYYY-MM-DD`; defaults to the previous `Asia/Bangkok` calendar day `00:00–23:59 Asia/Bangkok`).
+- **Schedule (Hermes):** Run daily at **10:00 `Asia/Bangkok`** (`03:00 UTC`).
+- **Response:** Returns `{ success: true, recap }` with structured `totals` (`referralClicks`, `ga4EligibleClicks`, `byChannel`, separate `mapActions`) and a pre-formatted Discord `recap.message` that labels coverage (`Consent-only` while applicable), distinguishes a **genuine zero** from an **unavailable source**, keeps Maps & Directions separate, and excludes next-morning GA4 actuals.
+- **Failure handling:** If the tally database is unreachable, the endpoint returns HTTP `503` with `{ success: false, error, recap }` containing the formatted unavailable-source `recap.message` (do not report `0`). If the HTTP call from Hermes fails or times out, Hermes should post an unavailable-source notice rather than `0`.
+- **Verification:**
+  ```bash
+  curl -H "Authorization: Bearer $AGENT_API_KEY" \
+    "https://your-domain.com/api/agent/referrals/recap"
+  ```
+  Verify the returned `recap.message` against known totals, then verify live delivery to the target Discord channel from Hermes once scheduled.
+
 ### Legacy Predefined Events
 Other predefined helpers remain available in `lib/analytics/gtag.ts`:
 
