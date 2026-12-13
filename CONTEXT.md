@@ -64,6 +64,10 @@ _Avoid_: Weekend label only, 48-hour duration alias, fabricated pickup hours, li
 An explicit precedence rule on a calendar-restricted Rental Offer declaring whether it acts as an `alternative` to standard offers, `replaces_standard` pricing during its eligible calendar window, or remains `unknown` when supplier evidence does not establish precedence; never inferred from price, specificity, or label.
 _Avoid_: Cheapest wins, implicit weekend override, automatic date quote
 
+**Price on request**:
+An explicitly verified pricing state for a confirmed rental motorcycle whose supplier advertises the bike without a published numeric tariff—proved either by a model-linked quote invitation or a documented complete pricing check—persisted with zero Rental Offers, Extension Charges, or legacy rate tiers and `rental_rate_per_day = NULL` (distinct from monthly-only, hourly-only, or package-only tariffs, and never inferred from missing data, empty offers, or failed crawls).
+_Avoid_: Free rental, `$0` placeholder rate, missing-price fallback, unverified null rate
+
 **Recovery Snapshot**:
 A full, self-contained SQL dump of the `public` and `auth` database schemas and data, compressed and GPG-encrypted for point-in-time disaster recovery.
 _Avoid_: Partial dump, unencrypted export, table CSV

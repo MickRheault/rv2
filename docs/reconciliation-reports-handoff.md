@@ -7,6 +7,7 @@ Related design artifacts:
 - Architecture Decision Record: [ADR 0017: Reconciliation Reports, Unresolved Candidates, and Staged-vs-Completed Crawl Separation](./adr/0017-reconciliation-reports-and-unresolved-candidates.md)
 - Architecture Decision Record: [ADR 0019: Narrow Agent-Authenticated Proposal Listing and Rejection](./adr/0019-narrow-agent-proposal-listing-and-rejection.md)
 - Architecture Decision Record: [ADR 0021: Calendar Eligibility and Overlap Policy on Standalone Rental Offers](./adr/0021-rental-offer-calendar-eligibility-and-overlap-policy.md)
+- Architecture Decision Record: [ADR 0022: Verified Price on Request Motorcycle Additions in Change Proposals](./adr/0022-verified-price-on-request-change-proposals.md) (#266 / #267)
 
 ---
 
@@ -501,3 +502,60 @@ Each `ReconciliationEvidenceRecord` inside `reconciliationReport.entries[].evide
 - `'owner_approved_interpretation'` — reflects an explicit owner-approved rule/mapping (for example, mapping a supplier's `"Weekend"` column to `Saturday–Sunday` with `overlapPolicy: 'unknown'` and `startTime: null, endTime: null` per an approved policy decision).
 - Any other non-null value fails validation with `400 Bad Request`.
 - **Privacy boundary**: `evidence[].provenance` is stored strictly inside private reconciliation JSONB records for admin review and is never exposed on public motorcycle pages, `/api/v1/*`, AI chat, or MCP responses.
+
+---
+
+## 9. Verified "Price on request" Motorcycle Additions (`#266` / `#267`)
+
+When a rental shop advertises a verified motorcycle without publishing a numeric rate, ingestion agents may stage an `add` item inside a new-format Change Proposal (`reconciliationReport.schemaVersion = 1`) instead of leaving it permanently blocked or fabricating a placeholder rate.
+
+### 9.1 Explicit Intent & Payload Contract (`POST /api/agent/change-proposals`)
+
+Set `pricingMode: "price_on_request"` and a structured `priceOnRequest` verification object on `proposedData`:
+
+```json
+{
+  "clientItemId": "add-scoopy-110-on-request",
+  "entityType": "motorcycle",
+  "action": "add",
+  "brandName": "Honda",
+  "modelName": "Scoopy 110",
+  "proposedData": {
+    "brand": "Honda",
+    "model": "Scoopy 110",
+    "categoryId": "<valid-scooter-category-uuid>",
+    "engineCapacityCc": 110,
+    "sourceUrl": "https://wheelie-saigon.com/scooter-motorcycle-rental-hcmc-daily-weekly-or-monthly/",
+    "pricingMode": "price_on_request",
+    "priceOnRequest": {
+      "basis": "quote_invitation",
+      "quotePrompt": "Honda Scoopy 110 — Contact us on WhatsApp for daily/monthly quote"
+    }
+  }
+}
+```
+
+Two qualifying `priceOnRequest.basis` paths are supported:
+
+1. **`"quote_invitation"`**:
+   - Requires non-empty `priceOnRequest.quotePrompt`.
+   - Linked `ready_change` entry must carry `supplier_explicit` (or omitted provenance) model-linked evidence with `kind` in `quote_invitation | price_on_request | contact_for_price` (or `observation.pricingBasis = "quote_invitation"`).
+   - `coverage.status` must not be `'failed'`, and any cited page present in `coverage.pages` must have `status: 'processed'`.
+2. **`"complete_pricing_check"`**:
+   - Requires non-empty `priceOnRequest.checkedSources[]` (valid `http(s)` URLs) and non-empty `priceOnRequest.checkSummary`.
+   - Requires `coverage.status === 'complete'`, `coverage.discoveryComplete === true`, all required/catalog/pricing pages `'processed'`, and every URL in `checkedSources[]` present as `'processed'` in `coverage.pages`.
+   - Linked `ready_change` entry must carry `supplier_explicit` (or omitted provenance) model-linked evidence with `kind` in `pricing_check | complete_pricing_check | no_published_price | price_on_request` (or `observation.pricingBasis = "complete_pricing_check"`).
+
+### 9.2 Strict Refusal Rules (`400 Bad Request`)
+
+- **Missing intent / empty offers alone**: Omitting `pricingMode` or sending `offers: []` / `rates: []` without `pricingMode: "price_on_request"` continues to fail validation.
+- **Legacy reportless proposals**: `pricingMode: "price_on_request"` is rejected without `reconciliationReport`.
+- **Zero, negative, fabricated, placeholder, or contradictory prices**: Any non-empty `offers[]` or `rates[]`, or any non-null scalar price field (`rental_rate_per_day`, `dailyRate`, `price`, `amount`, `monthlyRate`, etc.) alongside `pricingMode: "price_on_request"` is rejected. Monthly-only, hourly-only, and package-only tariffs must be submitted as normal `'published'` Rental Offers.
+- **Failed crawls, ambiguous matches, generic text, or conflicting evidence**: Any disqualifying evidence `kind` (`published_price`, `conflicting_price`, `numeric_tariff`, `monthly_tariff`, `ambiguous_match`, `uncertain_identity`, `blocked_page`, `crawl_failed`, `incomplete_check`, `source_access_failed`), numeric pricing inside `evidence[].observation`, ambiguity/conflict flags in `observation`, duplicate non-duplicate entries sharing the same model identity, or evidence that does not link to the entry's model name is rejected.
+
+### 9.3 Approval, Candidate Transitions & Rider Display
+
+- **Mixed proposals**: Priced `add` items, verified on-request `add` items, and `unresolved` entries stage together atomically. Matching open `unresolved_candidates` transition `open -> ready_for_proposal` on staging, revert to `open` on rejection or failed apply, and become `resolved_applied` only upon successful approval/apply (including retries after a rolled-back failure).
+- **Persistence invariants**: Approving an on-request `add` inserts a single `motorcycle_rentals` row with `rental_rate_per_day = NULL`, `rental_rate_currency = NULL`, and zero `rental_offers`, Extension Charges, or `rental_rate_tiers` rows. Incomplete adds roll back cleanly; replaying an applied proposal returns `409 Conflict`.
+- **Rider-facing display**: Shop fleet tables (`MotorcycleTable`), bike detail pages (`MotorcycleDetails`), search cards (`MotorcycleCard`), and AI chat (`list_motorcycles` / `get_motorcycle`) render **Price on request** (never `$0` or free) and exclude the listing from `knownPriceOnly` and numeric price-range queries.
+

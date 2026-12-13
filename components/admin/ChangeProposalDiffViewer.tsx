@@ -2975,6 +2975,16 @@ export function ChangeProposalDiffViewer({
               const year = getModelYear(item.proposed_data);
               const engineCc = getEngineCapacity(item.proposed_data);
               const catInfo = resolveCategoryDisplay(item.proposed_data);
+              const isPriceOnRequest =
+                item.proposed_data?.pricingMode === 'price_on_request' ||
+                item.proposed_data?.pricing_mode === 'price_on_request';
+              const priceOnRequest =
+                item.proposed_data?.priceOnRequest ??
+                item.proposed_data?.price_on_request ??
+                null;
+              const rawItemSourceUrl =
+                item.proposed_data?.sourceUrl ?? item.proposed_data?.source_url ?? null;
+              const safeItemSourceUrl = toSafeHttpUrl(rawItemSourceUrl);
 
               return (
                 <div
@@ -2990,6 +3000,11 @@ export function ChangeProposalDiffViewer({
                       <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-indigo-100 text-indigo-800">
                         + New Bike
                       </span>
+                      {isPriceOnRequest && (
+                        <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-100 text-amber-900 border border-amber-200">
+                          Price on request
+                        </span>
+                      )}
                       {renderItemDecisionBadge(item.status)}
                     </div>
                     <div className="text-xs text-gray-500 flex gap-4 mt-0.5 flex-wrap">
@@ -3005,18 +3020,90 @@ export function ChangeProposalDiffViewer({
                         ))}
                       {year != null && <span>Year: {year}</span>}
                       {engineCc != null && <span>Engine: {engineCc}cc</span>}
+                      {safeItemSourceUrl ? (
+                        <a
+                          href={safeItemSourceUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-blue-600 hover:underline inline-flex items-center gap-1 break-all"
+                        >
+                          Source
+                          <ArrowTopRightOnSquareIcon className="w-3 h-3" />
+                        </a>
+                      ) : typeof rawItemSourceUrl === 'string' && rawItemSourceUrl.trim().length > 0 ? (
+                        <span className="break-all">Source: {rawItemSourceUrl.trim()}</span>
+                      ) : null}
                     </div>
-                    {Array.isArray(item.proposed_data?.offers) &&
-                    item.proposed_data.offers.length > 0
-                      ? renderRentalOffersList(item.proposed_data.offers, item.id, {
-                          variant: 'indigo',
-                          defaultCurrency: item.proposed_data?.currency,
-                        })
-                      : renderRateTiers(
-                          item.proposed_data?.rates,
-                          item.proposed_data?.currency,
-                          'indigo'
-                        )}
+                    {isPriceOnRequest ? (
+                      <div
+                        className="mt-2 rounded-md border border-amber-200 bg-amber-50/80 px-3 py-2 text-xs text-amber-950 space-y-1"
+                        data-testid={`proposal-price-on-request-${item.id}`}
+                      >
+                        <div className="font-semibold flex items-center gap-2 flex-wrap">
+                          <span>Outcome: Price on request</span>
+                          {priceOnRequest?.basis && (
+                            <span className="px-1.5 py-0.5 rounded bg-white/80 border border-amber-200 font-medium text-[11px]">
+                              {priceOnRequest.basis === 'quote_invitation'
+                                ? 'Verified quote invitation'
+                                : 'Documented complete pricing check'}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-amber-900">
+                          Publishes with no Rental Offers, extensions, or legacy tiers (daily price: null).
+                        </div>
+                        {typeof priceOnRequest?.quotePrompt === 'string' &&
+                          priceOnRequest.quotePrompt.trim().length > 0 && (
+                            <div>
+                              <span className="font-semibold">Quote prompt:</span>{' '}
+                              {priceOnRequest.quotePrompt.trim()}
+                            </div>
+                          )}
+                        {typeof priceOnRequest?.checkSummary === 'string' &&
+                          priceOnRequest.checkSummary.trim().length > 0 && (
+                            <div>
+                              <span className="font-semibold">Pricing check:</span>{' '}
+                              {priceOnRequest.checkSummary.trim()}
+                            </div>
+                          )}
+                        {Array.isArray(priceOnRequest?.checkedSources) &&
+                          priceOnRequest.checkedSources.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-semibold">Checked sources:</span>
+                              {priceOnRequest.checkedSources.map((src: unknown, sIdx: number) => {
+                                const safeSrc = toSafeHttpUrl(src);
+                                return safeSrc ? (
+                                  <a
+                                    key={`${item.id}-por-src-${sIdx}`}
+                                    href={safeSrc}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="text-blue-700 hover:underline break-all"
+                                  >
+                                    {safeSrc}
+                                  </a>
+                                ) : (
+                                  <span key={`${item.id}-por-src-${sIdx}`} className="break-all">
+                                    {String(src)}
+                                  </span>
+                                );
+                              })}
+                            </div>
+                          )}
+                      </div>
+                    ) : Array.isArray(item.proposed_data?.offers) &&
+                      item.proposed_data.offers.length > 0 ? (
+                      renderRentalOffersList(item.proposed_data.offers, item.id, {
+                        variant: 'indigo',
+                        defaultCurrency: item.proposed_data?.currency,
+                      })
+                    ) : (
+                      renderRateTiers(
+                        item.proposed_data?.rates,
+                        item.proposed_data?.currency,
+                        'indigo'
+                      )
+                    )}
                     {renderMotorcycleConditionsList(item.proposed_data?.conditions, 'amber')}
                     {renderEvidenceList(getLinkedReadyEvidence(item))}
                   </div>
