@@ -23,7 +23,8 @@ export default function CookiesPage() {
               </li>
               <li>
                 <span className="font-medium">Analytics (Optional):</span> Help us understand how visitors interact
-                with our site so we can improve performance and content.
+                with our site—including aggregate counts of outbound shop contact and map link activations without
+                storing rider IDs, session IDs, or raw contact details—so we can improve performance and content.
               </li>
               <li>
                 <span className="font-medium">Marketing (Optional):</span> Used to personalize content and measure
