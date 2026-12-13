@@ -119,6 +119,45 @@ const FORBIDDEN_SCALAR_PRICE_KEYS = [
   'package_price',
 ] as const;
 
+const FORBIDDEN_PRICE_ON_REQUEST_UPDATE_NON_PRICING_KEYS = [
+  'categoryId',
+  'category_id',
+  'year',
+  'year_to',
+  'yearTo',
+  'engineCapacityCc',
+  'engine_capacity_cc',
+  'sourceUrl',
+  'source_url',
+  'conditions',
+  'specifications_details',
+  'specifications',
+  'description',
+  'photos',
+  'images',
+  'availability_status',
+  'availabilityStatus',
+  'features',
+  'shop_id',
+  'shopId',
+] as const;
+
+export const PRICING_CANDIDATE_ISSUE_CODES = new Set<ReconciliationIssueCode>([
+  'PRICE_UNVERIFIED',
+  'PRICING_NOT_REPRESENTABLE',
+]);
+
+export function isPricingOnlyCandidate(candidate: any): boolean {
+  const issues = candidate?.current_issues;
+  if (!Array.isArray(issues) || issues.length === 0) return false;
+  return issues.every(
+    (iss: any) =>
+      iss &&
+      typeof iss === 'object' &&
+      PRICING_CANDIDATE_ISSUE_CODES.has(iss.code as ReconciliationIssueCode)
+  );
+}
+
 const QUOTE_INVITATION_EVIDENCE_KINDS = new Set([
   'quote_invitation',
   'price_on_request',
@@ -693,11 +732,22 @@ export function validateAndNormalizeProposalMotorcyclePricing(
 
   if (pricingMode === 'price_on_request') {
     if (!options.allowPriceOnRequest) {
-      const reason =
-        options.action === 'update'
-          ? `pricingMode 'price_on_request' is only supported for verified motorcycle additions in this contract.`
-          : `pricingMode 'price_on_request' requires a Reconciliation Report with verified model-linked evidence.`;
+      const reason = `pricingMode 'price_on_request' requires a Reconciliation Report with verified model-linked evidence.`;
       throw new Err(`Item ${options.itemLabel}: ${reason}`);
+    }
+
+    // For updates (#268), replacing existing pricing with Price on request must be a distinct pricing-only update
+    if (options.action === 'update') {
+      for (const nonPricingKey of FORBIDDEN_PRICE_ON_REQUEST_UPDATE_NON_PRICING_KEYS) {
+        if (
+          Object.prototype.hasOwnProperty.call(record, nonPricingKey) &&
+          record[nonPricingKey] !== undefined
+        ) {
+          throw new Err(
+            `Item ${options.itemLabel} (field '${nonPricingKey}'): pricingMode 'price_on_request' on an existing motorcycle must be a distinct pricing-only update without non-pricing edits.`
+          );
+        }
+      }
     }
 
     // Reject contradictory offers or legacy rates
@@ -984,7 +1034,177 @@ export interface NormalizedActionableItemSummary {
   yearTo: number | null;
   pricingMode?: ProposalPricingMode;
   priceOnRequest?: NormalizedPriceOnRequestIntent | null;
+  hasPricingRestore?: boolean;
   sourceUrl?: string | null;
+}
+
+function validatePriceOnRequestEntryEvidence(params: {
+  actionLabel: 'addition' | 'update';
+  entryKey: string;
+  ref: string;
+  modelName: string;
+  variantLabel: string | null;
+  targetItem: NormalizedActionableItemSummary;
+  coverage: ReconciliationCoverage;
+  evidence: ReconciliationEvidenceRecord[];
+  Err: new (msg: string) => Error;
+}): void {
+  const {
+    actionLabel,
+    entryKey,
+    ref,
+    modelName,
+    targetItem,
+    coverage,
+    evidence,
+    Err,
+  } = params;
+  const por = targetItem.priceOnRequest;
+  if (!por) {
+    throw new Err(
+      `Price on request ${actionLabel} '${entryKey}' (item '${ref}') requires explicit priceOnRequest verification metadata.`
+    );
+  }
+
+  // 1. Coverage gate: failed crawls can never qualify; complete_pricing_check requires complete discovery & processed pricing pages
+  if (coverage.status === 'failed') {
+    throw new Err(
+      `Price on request ${actionLabel} '${entryKey}' cannot qualify when crawl coverage.status is 'failed'.`
+    );
+  }
+
+  const pageStatusByUrl = new Map<string, ReconciliationPageObservation>();
+  for (const p of coverage.pages) {
+    pageStatusByUrl.set(normalizeComparableUrl(p.url), p);
+  }
+
+  // Any evidence sourceUrl or item sourceUrl appearing in coverage.pages must be processed
+  for (const ev of evidence) {
+    const matchedPage = pageStatusByUrl.get(normalizeComparableUrl(ev.sourceUrl));
+    if (matchedPage && matchedPage.status !== 'processed') {
+      throw new Err(
+        `Price on request ${actionLabel} '${entryKey}' cites ${matchedPage.status} page '${ev.sourceUrl}'; failed or unprocessed pages cannot qualify.`
+      );
+    }
+  }
+  if (targetItem.sourceUrl) {
+    const matchedItemPage = pageStatusByUrl.get(
+      normalizeComparableUrl(targetItem.sourceUrl)
+    );
+    if (matchedItemPage && matchedItemPage.status !== 'processed') {
+      throw new Err(
+        `Price on request ${actionLabel} '${entryKey}' references ${matchedItemPage.status} item sourceUrl '${targetItem.sourceUrl}'.`
+      );
+    }
+  }
+
+  if (por.basis === 'complete_pricing_check') {
+    if (coverage.status !== 'complete' || !coverage.discoveryComplete) {
+      throw new Err(
+        `Price on request ${actionLabel} '${entryKey}' with basis 'complete_pricing_check' requires coverage.status='complete' and discoveryComplete=true (received status='${coverage.status}', discoveryComplete=${coverage.discoveryComplete}).`
+      );
+    }
+    const incompletePricingOrCatalogPage = coverage.pages.find(
+      (p) =>
+        (p.required || p.role === 'pricing' || p.role === 'catalog') &&
+        p.status !== 'processed'
+    );
+    if (incompletePricingOrCatalogPage) {
+      throw new Err(
+        `Price on request ${actionLabel} '${entryKey}' cannot claim complete_pricing_check while ${incompletePricingOrCatalogPage.role} page '${incompletePricingOrCatalogPage.url}' is '${incompletePricingOrCatalogPage.status}'.`
+      );
+    }
+    const checkedUrls = por.checkedSources ?? [];
+    for (const checkedUrl of checkedUrls) {
+      const matchedChecked = pageStatusByUrl.get(normalizeComparableUrl(checkedUrl));
+      if (!matchedChecked || matchedChecked.status !== 'processed') {
+        throw new Err(
+          `Price on request ${actionLabel} '${entryKey}' checkedSource '${checkedUrl}' must appear as a 'processed' page in reconciliationReport.coverage.pages.`
+        );
+      }
+    }
+  }
+
+  // 2. Disqualify conflicting numeric tariffs, ambiguous matches, blocked pages, or incomplete checks in evidence
+  let hasQualifyingPricingEvidence = false;
+  for (const ev of evidence) {
+    const kindNorm = ev.kind.trim().toLowerCase();
+    if (DISQUALIFYING_ON_REQUEST_EVIDENCE_KINDS.has(kindNorm)) {
+      throw new Err(
+        `Price on request ${actionLabel} '${entryKey}' has disqualifying evidence kind '${ev.kind}'; conflicting, ambiguous, or failed checks must remain unresolved.`
+      );
+    }
+
+    const obs = ev.observation;
+    if (obs && typeof obs === 'object') {
+      if (
+        obs.conflictingPrice === true ||
+        obs.hasNumericTariff === true ||
+        obs.ambiguousMatch === true ||
+        obs.uncertainIdentity === true ||
+        obs.blocked === true ||
+        obs.checkIncomplete === true ||
+        obs.crawlFailed === true ||
+        obs.missingBike === true ||
+        String(obs.matchConfidence || '').toLowerCase() === 'low'
+      ) {
+        throw new Err(
+          `Price on request ${actionLabel} '${entryKey}' contains conflicting, ambiguous, blocked, or incomplete observation evidence and cannot qualify.`
+        );
+      }
+      if (
+        (Array.isArray(obs.offers) && obs.offers.length > 0) ||
+        (Array.isArray(obs.rates) && obs.rates.length > 0)
+      ) {
+        throw new Err(
+          `Price on request ${actionLabel} '${entryKey}' evidence contains numeric offers/rates contradicting pricingMode 'price_on_request'.`
+        );
+      }
+      for (const numKey of NUMERIC_OBSERVATION_KEYS) {
+        if (
+          Object.prototype.hasOwnProperty.call(obs, numKey) &&
+          obs[numKey] !== undefined &&
+          obs[numKey] !== null
+        ) {
+          throw new Err(
+            `Price on request ${actionLabel} '${entryKey}' evidence observation contains numeric pricing field '${numKey}' contradicting pricingMode 'price_on_request'.`
+          );
+        }
+      }
+    }
+
+    const isSupplierExplicit = !ev.provenance || ev.provenance === 'supplier_explicit';
+    if (isSupplierExplicit) {
+      if (
+        por.basis === 'quote_invitation' &&
+        (QUOTE_INVITATION_EVIDENCE_KINDS.has(kindNorm) ||
+          obs?.pricingBasis === 'quote_invitation')
+      ) {
+        hasQualifyingPricingEvidence = true;
+      } else if (
+        por.basis === 'complete_pricing_check' &&
+        (COMPLETE_PRICING_CHECK_EVIDENCE_KINDS.has(kindNorm) ||
+          obs?.pricingBasis === 'complete_pricing_check')
+      ) {
+        hasQualifyingPricingEvidence = true;
+      }
+    }
+  }
+
+  if (!hasQualifyingPricingEvidence) {
+    throw new Err(
+      `Price on request ${actionLabel} '${entryKey}' requires supplier_explicit evidence matching basis '${por.basis}' (e.g. kind='${
+        por.basis === 'quote_invitation' ? 'quote_invitation' : 'complete_pricing_check'
+      }').`
+    );
+  }
+
+  // 3. Model-linked evidence check: evidence must link to the specific motorcycle model
+  if (!evidenceLinksToModel(modelName, evidence)) {
+    throw new Err(
+      `Price on request ${actionLabel} '${entryKey}' requires model-linked evidence referencing '${modelName}' (generic shop-wide text without model verification cannot qualify).`
+    );
+  }
 }
 
 export function normalizeAndValidateReconciliationReport(
@@ -1454,152 +1674,17 @@ export function normalizeAndValidateReconciliationReport(
             }
 
             if (targetItem.pricingMode === 'price_on_request') {
-              const por = targetItem.priceOnRequest;
-              if (!por) {
-                throw new Err(
-                  `Price on request addition '${entryKey}' (item '${ref}') requires explicit priceOnRequest verification metadata.`
-                );
-              }
-
-              // 1. Coverage gate: failed crawls can never qualify; complete_pricing_check requires complete discovery & processed pricing pages
-              if (coverage.status === 'failed') {
-                throw new Err(
-                  `Price on request addition '${entryKey}' cannot qualify when crawl coverage.status is 'failed'.`
-                );
-              }
-
-              const pageStatusByUrl = new Map<string, ReconciliationPageObservation>();
-              for (const p of coverage.pages) {
-                pageStatusByUrl.set(normalizeComparableUrl(p.url), p);
-              }
-
-              // Any evidence sourceUrl or item sourceUrl appearing in coverage.pages must be processed
-              for (const ev of evidence) {
-                const matchedPage = pageStatusByUrl.get(normalizeComparableUrl(ev.sourceUrl));
-                if (matchedPage && matchedPage.status !== 'processed') {
-                  throw new Err(
-                    `Price on request addition '${entryKey}' cites ${matchedPage.status} page '${ev.sourceUrl}'; failed or unprocessed pages cannot qualify.`
-                  );
-                }
-              }
-              if (targetItem.sourceUrl) {
-                const matchedItemPage = pageStatusByUrl.get(
-                  normalizeComparableUrl(targetItem.sourceUrl)
-                );
-                if (matchedItemPage && matchedItemPage.status !== 'processed') {
-                  throw new Err(
-                    `Price on request addition '${entryKey}' references ${matchedItemPage.status} item sourceUrl '${targetItem.sourceUrl}'.`
-                  );
-                }
-              }
-
-              if (por.basis === 'complete_pricing_check') {
-                if (coverage.status !== 'complete' || !coverage.discoveryComplete) {
-                  throw new Err(
-                    `Price on request addition '${entryKey}' with basis 'complete_pricing_check' requires coverage.status='complete' and discoveryComplete=true (received status='${coverage.status}', discoveryComplete=${coverage.discoveryComplete}).`
-                  );
-                }
-                const incompletePricingOrCatalogPage = coverage.pages.find(
-                  (p) =>
-                    (p.required || p.role === 'pricing' || p.role === 'catalog') &&
-                    p.status !== 'processed'
-                );
-                if (incompletePricingOrCatalogPage) {
-                  throw new Err(
-                    `Price on request addition '${entryKey}' cannot claim complete_pricing_check while ${incompletePricingOrCatalogPage.role} page '${incompletePricingOrCatalogPage.url}' is '${incompletePricingOrCatalogPage.status}'.`
-                  );
-                }
-                const checkedUrls = por.checkedSources ?? [];
-                for (const checkedUrl of checkedUrls) {
-                  const matchedChecked = pageStatusByUrl.get(normalizeComparableUrl(checkedUrl));
-                  if (!matchedChecked || matchedChecked.status !== 'processed') {
-                    throw new Err(
-                      `Price on request addition '${entryKey}' checkedSource '${checkedUrl}' must appear as a 'processed' page in reconciliationReport.coverage.pages.`
-                    );
-                  }
-                }
-              }
-
-              // 2. Disqualify conflicting numeric tariffs, ambiguous matches, blocked pages, or incomplete checks in evidence
-              let hasQualifyingPricingEvidence = false;
-              for (const ev of evidence) {
-                const kindNorm = ev.kind.trim().toLowerCase();
-                if (DISQUALIFYING_ON_REQUEST_EVIDENCE_KINDS.has(kindNorm)) {
-                  throw new Err(
-                    `Price on request addition '${entryKey}' has disqualifying evidence kind '${ev.kind}'; conflicting, ambiguous, or failed checks must remain unresolved.`
-                  );
-                }
-
-                const obs = ev.observation;
-                if (obs && typeof obs === 'object') {
-                  if (
-                    obs.conflictingPrice === true ||
-                    obs.hasNumericTariff === true ||
-                    obs.ambiguousMatch === true ||
-                    obs.uncertainIdentity === true ||
-                    obs.blocked === true ||
-                    obs.checkIncomplete === true ||
-                    obs.crawlFailed === true ||
-                    String(obs.matchConfidence || '').toLowerCase() === 'low'
-                  ) {
-                    throw new Err(
-                      `Price on request addition '${entryKey}' contains conflicting, ambiguous, blocked, or incomplete observation evidence and cannot qualify.`
-                    );
-                  }
-                  if (
-                    (Array.isArray(obs.offers) && obs.offers.length > 0) ||
-                    (Array.isArray(obs.rates) && obs.rates.length > 0)
-                  ) {
-                    throw new Err(
-                      `Price on request addition '${entryKey}' evidence contains numeric offers/rates contradicting pricingMode 'price_on_request'.`
-                    );
-                  }
-                  for (const numKey of NUMERIC_OBSERVATION_KEYS) {
-                    if (
-                      Object.prototype.hasOwnProperty.call(obs, numKey) &&
-                      obs[numKey] !== undefined &&
-                      obs[numKey] !== null
-                    ) {
-                      throw new Err(
-                        `Price on request addition '${entryKey}' evidence observation contains numeric pricing field '${numKey}' contradicting pricingMode 'price_on_request'.`
-                      );
-                    }
-                  }
-                }
-
-                const isSupplierExplicit =
-                  !ev.provenance || ev.provenance === 'supplier_explicit';
-                if (isSupplierExplicit) {
-                  if (
-                    por.basis === 'quote_invitation' &&
-                    (QUOTE_INVITATION_EVIDENCE_KINDS.has(kindNorm) ||
-                      obs?.pricingBasis === 'quote_invitation')
-                  ) {
-                    hasQualifyingPricingEvidence = true;
-                  } else if (
-                    por.basis === 'complete_pricing_check' &&
-                    (COMPLETE_PRICING_CHECK_EVIDENCE_KINDS.has(kindNorm) ||
-                      obs?.pricingBasis === 'complete_pricing_check')
-                  ) {
-                    hasQualifyingPricingEvidence = true;
-                  }
-                }
-              }
-
-              if (!hasQualifyingPricingEvidence) {
-                throw new Err(
-                  `Price on request addition '${entryKey}' requires supplier_explicit evidence matching basis '${por.basis}' (e.g. kind='${
-                    por.basis === 'quote_invitation' ? 'quote_invitation' : 'complete_pricing_check'
-                  }').`
-                );
-              }
-
-              // 3. Model-linked evidence check: evidence must link to the specific motorcycle model
-              if (!evidenceLinksToModel(modelName, evidence)) {
-                throw new Err(
-                  `Price on request addition '${entryKey}' requires model-linked evidence referencing '${modelName}' (generic shop-wide text without model verification cannot qualify).`
-                );
-              }
+              validatePriceOnRequestEntryEvidence({
+                actionLabel: 'addition',
+                entryKey,
+                ref,
+                modelName,
+                variantLabel,
+                targetItem,
+                coverage,
+                evidence,
+                Err,
+              });
             }
           }
           if (targetItem.entityType === 'motorcycle' && targetItem.action === 'update') {
@@ -1607,6 +1692,19 @@ export function normalizeAndValidateReconciliationReport(
               throw new Err(
                 `Update entry '${entryKey}' must set existingMotorcycleId matching update item '${ref}' entityId.`
               );
+            }
+            if (targetItem.pricingMode === 'price_on_request') {
+              validatePriceOnRequestEntryEvidence({
+                actionLabel: 'update',
+                entryKey,
+                ref,
+                modelName,
+                variantLabel,
+                targetItem,
+                coverage,
+                evidence,
+                Err,
+              });
             }
           }
 
@@ -1982,7 +2080,13 @@ export function planCandidateOperations(params: {
     const isCandidateBearing =
       entry.disposition === 'unresolved' ||
       (entry.disposition === 'ready_change' &&
-        entry.proposalItemRefs.some((ref) => itemByClientId.get(ref)?.action === 'add'));
+        entry.proposalItemRefs.some((ref) => {
+          const item = itemByClientId.get(ref);
+          return (
+            item?.action === 'add' ||
+            (item?.action === 'update' && item?.hasPricingRestore === true)
+          );
+        }));
     if (!isCandidateBearing) continue;
     const key = buildCandidateIdentityKey({
       brand: entry.brandName,
@@ -2177,15 +2281,59 @@ export function planCandidateOperations(params: {
             projectedStateByCandidateId.set(matched.id, 'dismissed');
           }
         }
-      } else if (entry.candidateId) {
-        const { matched } = matchExistingCandidate(entry);
-        if (matched && touchedCandidateIds.has(matched.id)) {
-          throw new Err(
-            `Multiple reconciliation entries cannot target the same unresolved candidate '${matched.id}' in one report (conflict at entry '${entry.entryKey}').`
+      } else {
+        const pricingRestoreRef = entry.proposalItemRefs.find((ref) => {
+          const item = itemByClientId.get(ref);
+          return (
+            item?.entityType === 'motorcycle' &&
+            item?.action === 'update' &&
+            item?.pricingMode !== 'price_on_request' &&
+            item?.hasPricingRestore === true
           );
-        }
-        if (matched) {
-          touchedCandidateIds.add(matched.id);
+        });
+        if (pricingRestoreRef) {
+          const { matched } = matchExistingCandidate(entry);
+          if (matched && touchedCandidateIds.has(matched.id)) {
+            throw new Err(
+              `Multiple reconciliation entries cannot target the same unresolved candidate '${matched.id}' in one report (conflict at entry '${entry.entryKey}').`
+            );
+          }
+          if (matched) {
+            touchedCandidateIds.add(matched.id);
+            if (
+              (matched.state === 'open' || matched.state === 'ready_for_proposal') &&
+              isPricingOnlyCandidate(matched)
+            ) {
+              operations.push({
+                mode: 'update',
+                entryKey: entry.entryKey,
+                candidateId: matched.id,
+                brandName: entry.brandName,
+                modelName: entry.modelName,
+                year: entry.year,
+                yearTo: entry.yearTo,
+                variantLabel: entry.variantLabel,
+                previousState: matched.state,
+                newState: 'ready_for_proposal',
+                evidence: entry.evidence,
+                linkedClientItemId: pricingRestoreRef,
+                eventType: 'candidate_ready_for_proposal',
+                reason: `Linked to staged pricing-restore update item '${pricingRestoreRef}'`,
+              });
+              projectedStateByCandidateId.set(matched.id, 'ready_for_proposal');
+            }
+            // Non-pricing blockers remain 'open'; dismissed candidates remain 'dismissed' untouched
+          }
+        } else if (entry.candidateId) {
+          const { matched } = matchExistingCandidate(entry);
+          if (matched && touchedCandidateIds.has(matched.id)) {
+            throw new Err(
+              `Multiple reconciliation entries cannot target the same unresolved candidate '${matched.id}' in one report (conflict at entry '${entry.entryKey}').`
+            );
+          }
+          if (matched) {
+            touchedCandidateIds.add(matched.id);
+          }
         }
       }
     } else if (entry.disposition === 'excluded' && entry.candidateId) {

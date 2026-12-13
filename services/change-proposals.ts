@@ -25,6 +25,7 @@ import {
   hasStrictNonDailyOrExtensionOffers,
   hydrateBaselineOffersAndRates,
   isPriceOnRequestProposalData,
+  isPricingOnlyCandidate,
   MAX_PROPOSAL_ITEMS,
   MAX_SHORT_LABEL_LENGTH,
   MAX_TEXT_FIELD_LENGTH,
@@ -1322,12 +1323,58 @@ export function normalizeProposalStatusDimensions(prop: any): {
   return { coverageStatus, reconciliationStatus, applicationStatus, version };
 }
 
+function hasAnyLiveMotorcyclePricing(liveRow: any, liveOffers: NormalizedRentalOffer[]): boolean {
+  if (liveOffers.length > 0) return true;
+  if (Array.isArray(liveRow?.rental_rate_tiers) && liveRow.rental_rate_tiers.length > 0) {
+    return true;
+  }
+  return (
+    liveRow?.rental_rate_per_day !== null &&
+    liveRow?.rental_rate_per_day !== undefined &&
+    Number.isFinite(Number(liveRow.rental_rate_per_day)) &&
+    Number(liveRow.rental_rate_per_day) > 0
+  );
+}
+
 function enforceAndCaptureProposalItemOfferBaseline(item: any, liveRow: any): void {
   if (!liveRow || item.entity_type !== 'motorcycle' || !item.entity_id) return;
 
   const { offers: liveOffers, rates: liveProjectedRates } = hydrateBaselineOffersAndRates(liveRow);
+  const isPorUpdate =
+    item.action === 'update' && isPriceOnRequestProposalData(item.proposed_data);
   const hasOffersUpdate = item.proposed_data?.offers !== undefined;
   const hasRatesUpdate = Array.isArray(item.proposed_data?.rates);
+  const hasLivePricing = hasAnyLiveMotorcyclePricing(liveRow, liveOffers);
+
+  if (isPorUpdate) {
+    if (!hasLivePricing) {
+      throw new ProposalItemValidationError(
+        `Motorcycle '${item.entity_id}' is already Price on request (no published offers, legacy tiers, or daily rate to remove); record it as 'unchanged' in reconciliationReport.entries instead.`
+      );
+    }
+
+    const nextOrig = item.original_data ? { ...item.original_data } : {};
+    if (nextOrig.offers === undefined) {
+      nextOrig.offers = stripIdsFromNormalizedOffers(liveOffers);
+    }
+    if (nextOrig.rates === undefined && liveProjectedRates.length > 0) {
+      nextOrig.rates = liveProjectedRates;
+    }
+    if (nextOrig.rental_rate_per_day === undefined) {
+      nextOrig.rental_rate_per_day = liveRow.rental_rate_per_day ?? null;
+    }
+    if (nextOrig.rental_rate_currency === undefined) {
+      nextOrig.rental_rate_currency = liveRow.rental_rate_currency ?? null;
+    }
+    if (nextOrig.model === undefined && liveRow.model) {
+      nextOrig.model = liveRow.model;
+    }
+    if (nextOrig.brand === undefined && liveRow.brands?.name) {
+      nextOrig.brand = liveRow.brands.name;
+    }
+    item.original_data = nextOrig;
+    return;
+  }
 
   if (
     item.action === 'update' &&
@@ -1354,6 +1401,16 @@ function enforceAndCaptureProposalItemOfferBaseline(item: any, liveRow: any): vo
     ) {
       nextOrig.rates = liveProjectedRates;
       mutatedOrig = true;
+    }
+    if (item.action === 'update' && !hasLivePricing) {
+      if (nextOrig.pricingMode === undefined) {
+        nextOrig.pricingMode = 'price_on_request';
+        mutatedOrig = true;
+      }
+      if (nextOrig.rental_rate_per_day === undefined) {
+        nextOrig.rental_rate_per_day = null;
+        mutatedOrig = true;
+      }
     }
     if (mutatedOrig) {
       item.original_data = nextOrig;
@@ -2068,13 +2125,13 @@ export class ChangeProposalService {
             );
           }
 
-          // Enforce complete positive pricing (offers or legacy rates) or verified price_on_request intent on add
+          // Enforce complete positive pricing (offers or legacy rates) or verified price_on_request intent on add/update
           normalizedProposedData = validateAndNormalizeProposalMotorcyclePricing(
             normalizedProposedData,
             {
               itemLabel,
               required: action === 'add',
-              allowPriceOnRequest: action === 'add',
+              allowPriceOnRequest: action === 'add' || action === 'update',
               action,
               validationErrorCtor: ProposalItemValidationError,
             }
@@ -2139,24 +2196,30 @@ export class ChangeProposalService {
       };
     });
 
-    const itemSummaries: NormalizedActionableItemSummary[] = normalizedItems.map((it) => ({
-      index: it.index,
-      clientItemId: it.client_item_id,
-      entityType: it.entity_type,
-      action: it.action,
-      entityId: it.entity_id,
-      brandName: it.brand_name,
-      modelName: it.model_name,
-      year: it.year,
-      yearTo: it.year_to,
-      pricingMode: isPriceOnRequestProposalData(it.proposed_data)
-        ? 'price_on_request'
-        : 'published',
-      priceOnRequest: isPriceOnRequestProposalData(it.proposed_data)
-        ? it.proposed_data?.priceOnRequest ?? null
-        : null,
-      sourceUrl: it.proposed_data?.sourceUrl ?? it.proposed_data?.source_url ?? null,
-    }));
+    const itemSummaries: NormalizedActionableItemSummary[] = normalizedItems.map((it) => {
+      const isPor = isPriceOnRequestProposalData(it.proposed_data);
+      const hasPricingRestore =
+        it.entity_type === 'motorcycle' &&
+        it.action === 'update' &&
+        !isPor &&
+        ((Array.isArray(it.proposed_data?.offers) && it.proposed_data.offers.length > 0) ||
+          (Array.isArray(it.proposed_data?.rates) && it.proposed_data.rates.length > 0));
+      return {
+        index: it.index,
+        clientItemId: it.client_item_id,
+        entityType: it.entity_type,
+        action: it.action,
+        entityId: it.entity_id,
+        brandName: it.brand_name,
+        modelName: it.model_name,
+        year: it.year,
+        yearTo: it.year_to,
+        pricingMode: isPor ? 'price_on_request' : 'published',
+        priceOnRequest: isPor ? it.proposed_data?.priceOnRequest ?? null : null,
+        hasPricingRestore,
+        sourceUrl: it.proposed_data?.sourceUrl ?? it.proposed_data?.source_url ?? null,
+      };
+    });
 
     const validatedReport = normalizeAndValidateReconciliationReport(
       input.reconciliationReport,
@@ -2279,7 +2342,7 @@ export class ChangeProposalService {
       const { data: bikeRows, error: bikeOwnershipErr } = await (supabase
         .from('motorcycle_rentals') as any)
         .select(
-          'id, shop_id, rental_rate_per_day, rental_rate_currency, rental_offers ( * ), rental_rate_tiers ( min_days, max_days, rate_per_day, currency )'
+          'id, shop_id, model, brands ( name ), rental_rate_per_day, rental_rate_currency, rental_offers ( * ), rental_rate_tiers ( min_days, max_days, rate_per_day, currency )'
         )
         .in('id', referencedBikeIds);
 
@@ -3899,7 +3962,8 @@ export class ChangeProposalService {
             const normalizedPricing = validateAndNormalizeProposalMotorcyclePricing(rawProposed, {
               itemLabel,
               required: item.action === 'add',
-              allowPriceOnRequest: isReconciliationProposal && item.action === 'add',
+              allowPriceOnRequest:
+                isReconciliationProposal && (item.action === 'add' || item.action === 'update'),
               action: item.action,
               validationErrorCtor: ProposalItemValidationError,
             });
@@ -4114,6 +4178,33 @@ export class ChangeProposalService {
                 `Stale motorcycle state for '${item.entity_id}': live brand ('${String(
                   liveBrandName
                 )}') diverged from original_data.brand ('${String(origBrand)}').`
+              );
+            }
+          }
+
+          if (
+            item.action === 'update' &&
+            priceOnRequestItemIds.has(item.id) &&
+            !hasAnyLiveMotorcyclePricing(liveBike, liveOffers)
+          ) {
+            throw new StaleMotorcycleStateError(
+              `Stale motorcycle pricing for '${item.entity_id}': listing already has no published offers, legacy tiers, or daily price to remove.`
+            );
+          }
+
+          if (
+            origBike.rental_rate_per_day !== undefined &&
+            liveBike.rental_rate_per_day !== undefined
+          ) {
+            const expectedDaily =
+              origBike.rental_rate_per_day === null ? null : Number(origBike.rental_rate_per_day);
+            const liveDaily =
+              liveBike.rental_rate_per_day === null ? null : Number(liveBike.rental_rate_per_day);
+            if (expectedDaily !== liveDaily) {
+              throw new StaleMotorcycleStateError(
+                `Stale motorcycle daily rate for '${item.entity_id}': live rental_rate_per_day (${String(
+                  liveDaily
+                )}) diverged from original_data.rental_rate_per_day (${String(expectedDaily)}).`
               );
             }
           }
@@ -4392,7 +4483,10 @@ export class ChangeProposalService {
           const liveConditionSnapshot = liveConditionSnapshotByItemId.get(item.id) || [];
           const prevBikeSnapshot = liveBikeSnapshotByItemId.get(item.id);
 
-          const rollbackUpdate = async (restoreOffersViaRpc: boolean) => {
+          const rollbackUpdate = async (
+            restoreOffersViaRpc: boolean,
+            modifiedScalarColumns?: string[]
+          ) => {
             if (!prevBikeSnapshot?.liveBike) return;
             const prev = prevBikeSnapshot.liveBike;
             if (restoreOffersViaRpc && hasOffersRpc) {
@@ -4451,8 +4545,7 @@ export class ChangeProposalService {
                 // Best-effort legacy tier rollback
               }
             }
-            const restoreScalarPayload: Record<string, any> = {};
-            for (const col of [
+            const columnsToRestore = modifiedScalarColumns ?? [
               'brand_id',
               'category_id',
               'model',
@@ -4463,7 +4556,9 @@ export class ChangeProposalService {
               'rental_rate_currency',
               'source_url',
               'specifications_details',
-            ]) {
+            ];
+            const restoreScalarPayload: Record<string, any> = {};
+            for (const col of columnsToRestore) {
               if (col in prev) {
                 restoreScalarPayload[col] = prev[col];
               }
@@ -4479,6 +4574,71 @@ export class ChangeProposalService {
             }
           };
 
+          if (isPriceOnRequest) {
+            // Distinct pricing-only clear (#268): remove only rental_offers, extensions, legacy tiers, and daily rate.
+            // Preserve ID, shop_id, URL, visibility, photos, description, specs, features, conditions, and all other fields.
+            let clearedOffersViaRpc = false;
+            if (hasOffersRpc) {
+              const rpcRes = await (supabase as any).rpc('replace_motorcycle_rental_offers', {
+                p_motorcycle_id: item.entity_id,
+                p_payload: {
+                  offers: [],
+                  legacy_rate_tiers: [],
+                  summary_rate_per_day: null,
+                  summary_currency: null,
+                },
+              });
+              if (rpcRes?.error) {
+                throw new Error(
+                  `Failed to clear motorcycle pricing to Price on request: ${rpcRes.error.message}`
+                );
+              }
+              clearedOffersViaRpc = true;
+            } else {
+              const delOffersRes = await (supabase.from('rental_offers') as any)
+                ?.delete?.()
+                ?.eq?.('motorcycle_id', item.entity_id);
+              if (delOffersRes?.error) {
+                throw new Error(
+                  `Failed to clear motorcycle rental offers: ${delOffersRes.error.message}`
+                );
+              }
+              const delTiersRes = await (supabase.from('rental_rate_tiers') as any)
+                ?.delete?.()
+                ?.eq?.('motorcycle_id', item.entity_id);
+              if (delTiersRes?.error) {
+                await rollbackUpdate(false, ['rental_rate_per_day', 'rental_rate_currency']);
+                throw new Error(
+                  `Failed to clear motorcycle legacy rate tiers: ${delTiersRes.error.message}`
+                );
+              }
+              const clearScalarRes = await (supabase.from('motorcycle_rentals') as any)
+                .update({
+                  rental_rate_per_day: null,
+                  rental_rate_currency: null,
+                })
+                .eq('id', item.entity_id);
+              if (clearScalarRes?.error) {
+                await rollbackUpdate(false, ['rental_rate_per_day', 'rental_rate_currency']);
+                throw new Error(
+                  `Failed to clear motorcycle daily rate: ${clearScalarRes.error.message}`
+                );
+              }
+            }
+
+            itemCompensation = async () => {
+              // Restore ONLY pricing state without touching any concurrent non-pricing edits
+              await rollbackUpdate(
+                clearedOffersViaRpc,
+                clearedOffersViaRpc ? [] : ['rental_rate_per_day', 'rental_rate_currency']
+              );
+              await (supabase.from('change_proposal_items') as any)
+                ?.update?.({ status: 'pending' })
+                ?.eq?.('id', item.id);
+            };
+
+            appliedCount++;
+          } else {
           // Update specifications directly from proposed_data / item metadata while preserving motorcycle ID
           const updatePayload: Record<string, any> = {};
           const itemDiffSummary = (item.diff_summary as Record<string, any>) || {};
@@ -4576,6 +4736,7 @@ export class ChangeProposalService {
             }
           }
 
+          const modifiedScalarCols = Object.keys(updatePayload);
           const { replacedOffersViaRpc } = await persistMotorcyclePricingOnApply({
             supabase,
             motorcycleId: item.entity_id,
@@ -4585,7 +4746,7 @@ export class ChangeProposalService {
               proposed.currency || prevBikeSnapshot?.liveBike?.rental_rate_currency || 'THB',
             hasOffersRpc,
             clearExistingLegacyTiers: true,
-            onFailureRollback: () => rollbackUpdate(false),
+            onFailureRollback: () => rollbackUpdate(false, modifiedScalarCols),
           });
 
           // Synchronize motorcycle_conditions atomically when proposedData.conditions is provided
@@ -4593,7 +4754,7 @@ export class ChangeProposalService {
             const mcTable = supabase.from('motorcycle_conditions') as any;
             const delRes = await mcTable.delete().eq('motorcycle_id', item.entity_id);
             if (delRes?.error) {
-              await rollbackUpdate(replacedOffersViaRpc);
+              await rollbackUpdate(replacedOffersViaRpc, modifiedScalarCols);
               throw new Error(
                 `Failed to clear existing motorcycle conditions: ${delRes.error.message}`
               );
@@ -4610,7 +4771,7 @@ export class ChangeProposalService {
                 if (liveConditionSnapshot.length > 0) {
                   await mcTable.insert(liveConditionSnapshot);
                 }
-                await rollbackUpdate(replacedOffersViaRpc);
+                await rollbackUpdate(replacedOffersViaRpc, modifiedScalarCols);
                 throw new Error(
                   `Failed to persist motorcycle conditions: ${
                     insertErr.message || String(insertErr)
@@ -4632,13 +4793,14 @@ export class ChangeProposalService {
                 // Best-effort conditions rollback
               }
             }
-            await rollbackUpdate(replacedOffersViaRpc);
+            await rollbackUpdate(replacedOffersViaRpc, modifiedScalarCols);
             await (supabase.from('change_proposal_items') as any)
               ?.update?.({ status: 'pending' })
               ?.eq?.('id', item.id);
           };
 
           appliedCount++;
+          }
         } else if (item.action === 'delist' && item.entity_id) {
           const prevAvailability =
             liveBikeSnapshotByItemId.get(item.id)?.liveBike?.availability_status ?? 'available';
@@ -4917,11 +5079,29 @@ export class ChangeProposalService {
           .filter((i) => i.entity_type === 'motorcycle' && i.action === 'add')
           .map((i) => i.id),
       ]);
+      const appliedPricingRestoreItemById = new Map<string, string>();
+      for (const i of [...approvedItems, ...previouslyAppliedItems]) {
+        if (
+          i.entity_type === 'motorcycle' &&
+          i.action === 'update' &&
+          i.entity_id &&
+          !isPriceOnRequestProposalData(i.proposed_data as any) &&
+          ((Array.isArray((i.proposed_data as any)?.offers) &&
+            (i.proposed_data as any).offers.length > 0) ||
+            (Array.isArray((i.proposed_data as any)?.rates) &&
+              (i.proposed_data as any).rates.length > 0))
+        ) {
+          appliedPricingRestoreItemById.set(i.id, i.entity_id);
+        }
+      }
       const rejectedItemIds = new Set<string>(unapprovedItems.map((i) => i.id));
 
       // Build fallback (candidate_id -> proposal_item_id) map from report entry links in case a prior mid-apply revert occurred
       const fallbackItemIdByCandidateId =
-        isReconciliationProposal && (appliedAddItemIds.size > 0 || rejectedItemIds.size > 0)
+        isReconciliationProposal &&
+        (appliedAddItemIds.size > 0 ||
+          appliedPricingRestoreItemById.size > 0 ||
+          rejectedItemIds.size > 0)
           ? await loadFallbackCandidateItemMap(supabase, proposalId)
           : new Map<string, string>();
 
@@ -4937,15 +5117,27 @@ export class ChangeProposalService {
       for (const cand of candRes?.data || []) {
         const effectiveLinkedItemId =
           cand.linked_proposal_item_id ?? fallbackItemIdByCandidateId.get(cand.id) ?? null;
+        const resolvedByAdd =
+          Boolean(effectiveLinkedItemId && appliedAddItemIds.has(effectiveLinkedItemId));
+        const resolvedByPricingRestore =
+          Boolean(
+            effectiveLinkedItemId &&
+              appliedPricingRestoreItemById.has(effectiveLinkedItemId) &&
+              isPricingOnlyCandidate(cand)
+          );
         if (
           effectiveLinkedItemId &&
-          appliedAddItemIds.has(effectiveLinkedItemId) &&
-          cand.state !== 'resolved_applied'
+          (resolvedByAdd || resolvedByPricingRestore) &&
+          cand.state !== 'resolved_applied' &&
+          cand.state !== 'dismissed'
         ) {
-          const resolvedBikeId =
-            createdBikeIdByItemId.get(effectiveLinkedItemId) ??
-            cand.resolved_motorcycle_id ??
-            null;
+          const resolvedBikeId = resolvedByAdd
+            ? createdBikeIdByItemId.get(effectiveLinkedItemId) ??
+              cand.resolved_motorcycle_id ??
+              null
+            : appliedPricingRestoreItemById.get(effectiveLinkedItemId) ??
+              cand.resolved_motorcycle_id ??
+              null;
           const updCandRes = await candTable
             .update({
               state: 'resolved_applied',
@@ -4969,7 +5161,11 @@ export class ChangeProposalService {
               proposal_id: proposalId,
               previous_state: cand.state,
               new_state: 'resolved_applied',
-              reason: options.notes ?? 'Resolved by applying verified addition proposal item',
+              reason:
+                options.notes ??
+                (resolvedByPricingRestore
+                  ? 'Resolved pricing flag by applying verified rate restoration update'
+                  : 'Resolved by applying verified addition proposal item'),
               issues_snapshot: cand.current_issues ?? null,
               evidence_snapshot: cand.latest_evidence ?? null,
             });

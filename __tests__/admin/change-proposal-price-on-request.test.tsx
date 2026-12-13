@@ -306,4 +306,121 @@ describe('Admin diff review and rider-facing shop/bike pages for Price on reques
     expect(screen.queryByText('Price on request')).not.toBeInTheDocument();
     expect(screen.getAllByText(/calendar month/i).length).toBeGreaterThanOrEqual(1);
   });
+
+  it('shows Existing rates -> Price on request (#268) and Price on request -> Published rates (#269) transitions clearly in ChangeProposalDiffViewer', () => {
+    const proposal = buildWheelieProposal();
+    const items: DiffViewerItem[] = [
+      {
+        id: 'item-remove-price',
+        proposal_id: proposal.id,
+        entity_type: 'motorcycle',
+        action: 'update',
+        entity_id: 'bike-pcx-1',
+        brand_name: 'Honda',
+        model_name: 'PCX 125',
+        original_data: {
+          brand: 'Honda',
+          model: 'PCX 125',
+          rental_rate_per_day: 35,
+          rental_rate_currency: 'EUR',
+          offers: [
+            {
+              offerType: 'daily',
+              amount: 35,
+              currency: 'EUR',
+              billingBasis: 'per_day',
+              durationUnit: 'day',
+              minDuration: 1,
+              maxDuration: 6,
+            },
+            {
+              offerType: 'package',
+              amount: 210,
+              currency: 'EUR',
+              billingBasis: 'package_total',
+              durationUnit: 'day',
+              minDuration: 7,
+              maxDuration: 7,
+              supplierLabel: 'Weekly',
+              extensions: [
+                {
+                  amount: 30,
+                  currency: 'EUR',
+                  billingBasis: 'per_day',
+                  durationUnit: 'day',
+                  minDuration: 1,
+                  maxDuration: null,
+                  supplierLabel: 'Extra day',
+                },
+              ],
+            },
+          ],
+        },
+        diff_summary: null,
+        proposed_data: {
+          pricingMode: 'price_on_request',
+          priceOnRequest: {
+            basis: 'complete_pricing_check',
+            checkedSources: [
+              'https://wheelie-saigon.com/scooter-motorcycle-rental-hcmc-daily-weekly-or-monthly/',
+              'https://wheelie-saigon.com/pricing/',
+            ],
+            checkSummary: 'All posted EUR rates for PCX 125 were withdrawn.',
+          },
+          offers: [],
+          rates: [],
+          rental_rate_per_day: null,
+        },
+        status: 'pending',
+      },
+      {
+        id: 'item-restore-price',
+        proposal_id: proposal.id,
+        entity_type: 'motorcycle',
+        action: 'update',
+        entity_id: 'bike-scoopy-1',
+        brand_name: 'Honda',
+        model_name: 'Scoopy 110',
+        original_data: {
+          brand: 'Honda',
+          model: 'Scoopy 110',
+          pricingMode: 'price_on_request',
+          offers: [],
+          rental_rate_per_day: null,
+        },
+        diff_summary: null,
+        proposed_data: {
+          offers: [
+            {
+              offerType: 'monthly',
+              amount: 2500000,
+              currency: 'VND',
+              billingBasis: 'per_calendar_month',
+              durationUnit: 'calendar_month',
+              minDuration: 1,
+              maxDuration: null,
+            },
+          ],
+        },
+        status: 'pending',
+      },
+    ];
+
+    render(<ChangeProposalDiffViewer proposal={proposal} items={items} />);
+
+    const removalBox = screen.getByTestId('proposal-price-removal-item-remove-price');
+    expect(
+      within(removalBox).getByText('Pricing-only update: Existing rates → Price on request')
+    ).toBeInTheDocument();
+    expect(within(removalBox).getByText('Documented complete pricing check')).toBeInTheDocument();
+    expect(
+      within(removalBox).getByText(/All posted EUR rates for PCX 125 were withdrawn/i)
+    ).toBeInTheDocument();
+    expect(within(removalBox).getByText(/210/)).toBeInTheDocument();
+
+    const restoreBox = screen.getByTestId('proposal-price-restore-item-restore-price');
+    expect(within(restoreBox).getByText(/Restoring pricing:/i)).toBeInTheDocument();
+    expect(within(restoreBox).getByText('Price on request')).toBeInTheDocument();
+    expect(within(restoreBox).getByText('Exact supplier terms')).toBeInTheDocument();
+  });
 });
