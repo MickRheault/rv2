@@ -126,6 +126,19 @@ export default function Footer() {
               <CookiePreferencesButton />
             </div>
           </div>
+
+          {/* Directory Badges */}
+          <div className="mt-6 flex justify-center">
+            <a href="https://twelve.tools" target="_blank" rel="noopener noreferrer">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="https://twelve.tools/badge0-white.svg"
+                alt="Featured on Twelve Tools"
+                width={148}
+                height={40}
+              />
+            </a>
+          </div>
         </div>
       </div>
     </footer>
