@@ -212,6 +212,19 @@ export default function Footer() {
                 height={24}
               />
             </a>
+            <a
+              href="https://neeed.directory/products/global-moto-rentals?utm_source=global-moto-rentals"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="https://neeed.directory/badges/neeed-badge-light.svg"
+                alt="Featured on neeed.directory"
+                width={152}
+                height={48}
+              />
+            </a>
           </div>
         </div>
       </div>
