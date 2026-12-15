@@ -128,7 +128,7 @@ export default function Footer() {
           </div>
 
           {/* Directory Badges */}
-          <div className="mt-6 flex justify-center">
+          <div className="mt-6 flex flex-wrap items-center justify-center gap-6">
             <a href="https://twelve.tools" target="_blank" rel="noopener noreferrer">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
@@ -136,6 +136,29 @@ export default function Footer() {
                 alt="Featured on Twelve Tools"
                 width={148}
                 height={40}
+              />
+            </a>
+            <a
+              href="https://yo.directory"
+              target="_blank"
+              rel="dofollow noopener"
+              style={{ display: 'inline-block', textDecoration: 'none' }}
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="https://assets.yo.directory/badges/yo-directory-featured-dark.svg"
+                alt="Featured on Yo.directory"
+                width={260}
+                height={94}
+                style={{
+                  display: 'block',
+                  width: '260px',
+                  maxWidth: '100%',
+                  height: 'auto',
+                  border: 0,
+                  outline: 'none',
+                  textDecoration: 'none',
+                }}
               />
             </a>
           </div>
