@@ -896,10 +896,17 @@ export const motorcycleService = {
         rental_shops (
           *,
           cities (
-            *,
+            id,
+            name,
+            province_id,
             provinces (
-              *,
-              countries (*)
+              id,
+              name,
+              country_code,
+              countries (
+                code,
+                name
+              )
             )
           ),
           business_statuses (*),
