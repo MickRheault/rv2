@@ -74,6 +74,7 @@ function RangeFilterInput({
 export interface SearchPageContentProps {
   initialPopularLocations?: LocationSearchResult[]
   initialFilterOptions?: FilterOptions
+  hideHeader?: boolean
 }
 
 const EMPTY_FILTER_OPTIONS: DerivedFilterOptions = {
@@ -84,7 +85,8 @@ const EMPTY_FILTER_OPTIONS: DerivedFilterOptions = {
 
 export default function SearchPageContent({
   initialPopularLocations,
-  initialFilterOptions
+  initialFilterOptions,
+  hideHeader = false
 }: SearchPageContentProps = {}) {
   const router = useRouter()
   const searchParams = useSearchParams()
@@ -300,15 +302,16 @@ export default function SearchPageContent({
     locationSearch.clearSearch()
   }, [locationSearch])
 
-  return (
-    <div className="min-h-screen bg-gray-50">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+  const content = (
+    <>
+      {!hideHeader && (
         <div className="mb-6">
           <h1 className="text-3xl font-bold text-gray-900">Find Your Ride</h1>
           <p className="text-gray-600 mt-1">Discover available motorcycles for rent</p>
         </div>
+      )}
 
-        {/* Top Search Controls Bar */}
+      {/* Top Search Controls Bar */}
         <div className="bg-white border rounded-lg p-6 mb-8 shadow-sm">
           {/* ROW 1: Location & Search Button */}
           <div className="flex flex-col md:flex-row gap-4 mb-6">
@@ -451,7 +454,7 @@ export default function SearchPageContent({
             </div>
           ) : !locationSearch.hasSearched ? (
             <div className="text-center py-20 bg-white rounded-lg border-2 border-dashed border-gray-200">
-              <h3 className="text-xl font-medium text-gray-500">Enter your search criteria to find motorcycles</h3>
+              <h2 className="text-xl font-medium text-gray-500">Enter your search criteria to find motorcycles</h2>
               <p className="text-gray-400 mt-2">Select a location or use filters to get started</p>
             </div>
           ) : locationSearch.results && locationSearch.results.motorcycles.total > 0 ? (
@@ -465,11 +468,22 @@ export default function SearchPageContent({
             </div>
           ) : (
             <div className="text-center py-20 bg-white rounded-lg border">
-              <h3 className="text-lg text-gray-500">No results found.</h3>
+              <h2 className="text-lg text-gray-500">No results found.</h2>
               <p className="text-gray-400 mt-2">Try adjusting your filters</p>
             </div>
           )}
         </div>
+      </>
+  )
+
+  if (hideHeader) {
+    return content
+  }
+
+  return (
+    <div className="min-h-screen bg-gray-50">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        {content}
       </div>
     </div>
   )

@@ -11,7 +11,11 @@ import MotorcycleDetails from '@/components/motorcycle/MotorcycleDetails'
 import MotorcycleCard from '@/components/motorcycle/MotorcycleCard'
 import MotorcycleCityList from '@/components/motorcycle/MotorcycleCityList'
 import LocationHeroBanner from '@/components/location/LocationHeroBanner'
-import { generateMetadata as generateSEOMetadata, generateMotorcycleSEO } from '@/lib/seo/config'
+import {
+  generateMetadata as generateSEOMetadata,
+  generateMotorcycleSEO,
+  generateSameModelSEO,
+} from '@/lib/seo/config'
 import { StructuredData, generateEnhancedMotorcycleSchema } from '@/lib/seo/structured-data'
 import { generateSlug, formatLocationName } from '@/lib/utils'
 import {
@@ -89,23 +93,23 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
 
         const { countryData, motorcycles, displayBrandName, displayModelName } = data
 
-        // Prepare cities list for metadata title
         const uniqueCities = Array.from(new Set(
             motorcycles.map(m => m.rental_shops?.cities?.name)
         )).filter(Boolean) as string[]
 
-        const citiesListSpan = uniqueCities.sort().join(', ')
-        const displayModel = `${displayBrandName} ${displayModelName}`
+        const displayModel = `${displayBrandName} ${displayModelName}`.trim()
 
-        // "Rent {Model} in {list of cities}, {Country}"
-        const metaTitle = `Rent ${displayModel} in ${citiesListSpan ? citiesListSpan : 'all locations'}, ${countryData.name}`
-
-        return generateSEOMetadata({
-            title: metaTitle,
-            description: `Compare prices for ${displayModel} rentals in ${countryData.name}. Available in ${uniqueCities.length} cities.`,
-            keywords: ['rent', displayModel, countryData.name, ...uniqueCities],
-            url: `/motorcycle/${countrySlug}/${modelSlug}`,
-        })
+        return generateSEOMetadata(
+            generateSameModelSEO({
+                displayModel,
+                country: countryData.name,
+                countrySlug,
+                modelSlug,
+                motorcycleCount: motorcycles.length,
+                cityCount: uniqueCities.length,
+                cities: uniqueCities,
+            })
+        )
     }
 
     return {

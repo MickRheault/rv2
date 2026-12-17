@@ -12,13 +12,36 @@ import CityShopsGrid from './CityShopsGrid'
 import LocationHeroBanner from '@/components/location/LocationHeroBanner'
 import { motorcycleService } from '@/services/motorcycles'
 import MotorcycleTable from '@/components/motorcycle/MotorcycleTable'
-import { generateMetadata as generateSEOMetadata } from '@/lib/seo/config'
+import {
+  extractDailyPriceRange,
+  generateCitySEO,
+  generateMetadata as generateSEOMetadata,
+} from '@/lib/seo/config'
 
 // Revalidate city pages periodically
 export const revalidate = 86400 // Revalidate every 24 hours
 
 const getCountryByName = cache(async (country: string) => {
   return locationService.getCountryByName(country)
+})
+
+const getCityByName = cache(async (city: string, countryCode: string) => {
+  return locationService.getCityByName(city, countryCode)
+})
+
+const getCityShops = cache(async (cityId: string) => {
+  return shopService.getShopsWithCounts({
+    cityId,
+    sortBy: 'rating_desc',
+    limit: 100 // Show all shops for now, as per PRD requirements
+  })
+})
+
+const getCityMotorcycles = cache(async (cityId: string) => {
+  return motorcycleService.getMotorcycles({
+    cityId,
+    limit: 100
+  })
 })
 
 // Generate dynamic metadata based on city and country parameters
@@ -48,12 +71,48 @@ export async function generateMetadata({ params }: CityPageProps): Promise<Metad
     const countryDisplayName = formatLocationName(country)
     const cityDisplayName = formatLocationName(city)
 
-    return generateSEOMetadata({
-      title: `Motorcycle Rentals in ${cityDisplayName}, ${countryDisplayName} - Choose the best bike from the best rental`,
-      description: `Find and compare motorcycle rental shops in ${cityDisplayName}, ${countryDisplayName}. Browse bikes, compare prices, and book your perfect ride.`,
-      keywords: ['motorcycle rental', cityDisplayName, countryDisplayName, 'bike rental', 'scooter rental'],
-      url: `/${country}/${city}`,
-    })
+    let shopCount: number | undefined
+    let motorcycleCount: number | undefined
+    let minPrice: number | undefined
+    let maxPrice: number | undefined
+    let currency: string | undefined
+
+    const cityData = await getCityByName(city, countryData.code)
+    if (cityData) {
+      const [shopsResult, motorcyclesResult] = await Promise.all([
+        getCityShops(cityData.id).catch(() => null),
+        getCityMotorcycles(cityData.id).catch(() => null),
+      ])
+
+      if (shopsResult) {
+        shopCount = shopsResult.shops?.length ?? 0
+      }
+
+      if (motorcyclesResult) {
+        const motorcycles = motorcyclesResult.motorcycles || []
+        motorcycleCount = motorcyclesResult.total ?? motorcycles.length
+        const priceRange = extractDailyPriceRange(motorcycles)
+        if (priceRange) {
+          minPrice = priceRange.minPrice
+          maxPrice = priceRange.maxPrice
+          currency = priceRange.currency
+        }
+      }
+    }
+
+    return generateSEOMetadata(
+      generateCitySEO({
+        city: cityDisplayName,
+        country: countryDisplayName,
+        citySlug: city,
+        countrySlug: country,
+        shopCount,
+        motorcycleCount,
+        minPrice,
+        maxPrice,
+        currency,
+      })
+    )
   } catch (error) {
     console.error('Error generating city metadata:', error)
     return {
@@ -104,27 +163,20 @@ export default async function CityPage({ params }: CityPageProps) {
     }
 
     // Get city data by name within the country
-    const cityData = await locationService.getCityByName(city, countryData.code)
+    const cityData = await getCityByName(city, countryData.code)
 
     // Return 404 if city doesn't exist in this country
     if (!cityData) {
       notFound()
     }
 
-    // Fetch shops for this specific city with motorcycle counts
-    const shopsResult = await shopService.getShopsWithCounts({
-      cityId: cityData.id,
-      sortBy: 'rating_desc',
-      limit: 100 // Show all shops for now, as per PRD requirements
-    })
+    // Fetch shops and motorcycles for this specific city
+    const shopsResult = await getCityShops(cityData.id)
 
     const shops = shopsResult.shops || []
 
     // Fetch motorcycles for the city
-    const motorcyclesResult = await motorcycleService.getMotorcycles({
-      cityId: cityData.id,
-      limit: 100
-    })
+    const motorcyclesResult = await getCityMotorcycles(cityData.id)
     const motorcycles = motorcyclesResult.motorcycles || []
 
     // Generate JSON-LD structured data for the shop listings

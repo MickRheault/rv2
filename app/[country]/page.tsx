@@ -10,13 +10,25 @@ import { StructuredData, generateLocationShopListingSchema } from '@/lib/seo/str
 import CountryShopsGrid from './CountryShopsGrid'
 import LocationHeroBanner from '@/components/location/LocationHeroBanner'
 import CountryContentWrapper from '@/components/content/CountryContentWrapper'
-import { generateMetadata as generateSEOMetadata } from '@/lib/seo/config'
+import { generateCountrySEO, generateMetadata as generateSEOMetadata } from '@/lib/seo/config'
 
 // Revalidate country pages periodically to pick up new content sections
 export const revalidate = 86400 // Revalidate every 24 hours
 
 const getCountryByName = cache(async (country: string) => {
   return locationService.getCountryByName(country)
+})
+
+const getCountryShops = cache(async (countryCode: string) => {
+  return shopService.getShopsWithCounts({
+    countryCode,
+    sortBy: 'rating_desc',
+    limit: 100 // Show all shops for now, as per PRD requirements
+  })
+})
+
+const getCountryCities = cache(async (countryCode: string) => {
+  return locationService.getCitiesByCountry(countryCode)
 })
 
 // Generate dynamic metadata based on country parameter
@@ -44,13 +56,20 @@ export async function generateMetadata({ params }: CountryPageProps): Promise<Me
     }
     
     const countryDisplayName = formatLocationName(country)
-    
-    return generateSEOMetadata({
-      title: `Motorcycle Rentals in ${countryDisplayName} - Choose the best bike from the best rental`,
-      description: `Browse and compare motorcycle rental shops in ${countryDisplayName}. Find the perfect bike rental for your adventure.`,
-      keywords: ['motorcycle rental', countryDisplayName, 'bike rental', 'scooter rental'],
-      url: `/${country}`,
-    })
+
+    const [shopsResult, cities] = await Promise.all([
+      getCountryShops(countryData.code).catch(() => null),
+      getCountryCities(countryData.code).catch(() => null),
+    ])
+
+    return generateSEOMetadata(
+      generateCountrySEO({
+        country: countryDisplayName,
+        countrySlug: country,
+        shopCount: shopsResult?.shops?.length,
+        cityCount: cities?.length,
+      })
+    )
   } catch (error) {
     console.error('Error generating metadata for country:', error)
     return {
@@ -92,12 +111,8 @@ export default async function CountryPage({ params }: CountryPageProps) {
 
     // Fetch shops for this country with motorcycle counts and cities
     const [shopsResult, cities] = await Promise.all([
-      shopService.getShopsWithCounts({
-        countryCode: countryData.code,
-        sortBy: 'rating_desc',
-        limit: 100 // Show all shops for now, as per PRD requirements
-      }),
-      locationService.getCitiesByCountry(countryData.code)
+      getCountryShops(countryData.code),
+      getCountryCities(countryData.code)
     ])
 
     const shops = shopsResult.shops || []

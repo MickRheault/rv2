@@ -212,6 +212,7 @@ export interface ErrorStateProps {
   retryLabel?: string
   className?: string
   type?: 'error' | 'warning' | 'network' | 'notFound'
+  headingAs?: 'h1' | 'h2' | 'h3'
 }
 
 export function ErrorState({
@@ -220,7 +221,8 @@ export function ErrorState({
   onRetry,
   retryLabel = 'Try Again',
   className,
-  type = 'error'
+  type = 'error',
+  headingAs: Heading = 'h3'
 }: ErrorStateProps) {
   const configs = {
     error: {
@@ -265,9 +267,9 @@ export function ErrorState({
         <div className="mx-auto w-12 h-12 mb-4 flex items-center justify-center">
           {config.icon}
         </div>
-        <h3 className={clsx('text-lg font-medium mb-2', config.textColor)}>
+        <Heading className={clsx('text-lg font-medium mb-2', config.textColor)}>
           {title || config.defaultTitle}
-        </h3>
+        </Heading>
         <p className={clsx('text-sm mb-6', config.textColor)}>
           {message || config.defaultMessage}
         </p>

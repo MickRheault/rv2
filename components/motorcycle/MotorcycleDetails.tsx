@@ -280,7 +280,7 @@ export default function MotorcycleDetails({
           {offers.length > 0 && (
             <Card>
               <CardHeader>
-                <CardTitle className="flex items-center gap-2">
+                <CardTitle as="h2" className="flex items-center gap-2">
                   <CurrencyDollarIcon className="w-5 h-5" />
                   Rental Offers
                 </CardTitle>
@@ -379,7 +379,7 @@ export default function MotorcycleDetails({
           {features.length > 0 && (
             <Card>
               <CardHeader>
-                <CardTitle className="flex items-center gap-2">
+                <CardTitle as="h2" className="flex items-center gap-2">
                   <ShieldCheckIcon className="w-5 h-5" />
                   Features & Inclusions
                 </CardTitle>
@@ -411,7 +411,7 @@ export default function MotorcycleDetails({
           {motorcycle_conditions && motorcycle_conditions.length > 0 && (
             <Card>
               <CardHeader>
-                <CardTitle className="flex items-center gap-2">
+                <CardTitle as="h2" className="flex items-center gap-2">
                   <DocumentTextIcon className="w-5 h-5" />
                   Rental Conditions
                 </CardTitle>
@@ -422,9 +422,9 @@ export default function MotorcycleDetails({
                     <div key={`${condition.condition_type_id}-${index}`} className="border border-gray-200 rounded-lg p-3">
                       <div className="flex items-start justify-between">
                         <div className="flex-1">
-                          <h4 className="font-medium text-gray-900 text-sm">
+                          <h3 className="font-medium text-gray-900 text-sm">
                             {condition.condition_types?.name}
-                          </h4>
+                          </h3>
                           {condition.condition_types?.description && (
                             <p className="text-xs text-gray-500 mt-1">
                               {condition.condition_types.description}
@@ -448,7 +448,7 @@ export default function MotorcycleDetails({
           {(!motorcycle_conditions || motorcycle_conditions.length === 0) && conditions && Object.keys(conditions).length > 0 && (
             <Card>
               <CardHeader>
-                <CardTitle className="flex items-center gap-2">
+                <CardTitle as="h2" className="flex items-center gap-2">
                   <DocumentTextIcon className="w-5 h-5" />
                   Rental Conditions
                 </CardTitle>
@@ -489,7 +489,7 @@ export default function MotorcycleDetails({
         <div className="space-y-6">
           <Card>
             <CardHeader>
-              <CardTitle>Rental Shop</CardTitle>
+              <CardTitle as="h2">Rental Shop</CardTitle>
             </CardHeader>
             <CardContent className="space-y-4">
               <div>
@@ -581,7 +581,7 @@ export default function MotorcycleDetails({
           {/* Quick Actions */}
           <Card>
             <CardHeader>
-              <CardTitle>Quick Actions</CardTitle>
+              <CardTitle as="h2">Quick Actions</CardTitle>
             </CardHeader>
             <CardContent className="space-y-2">
               <Button variant="outline" className="w-full">

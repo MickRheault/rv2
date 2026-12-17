@@ -71,7 +71,7 @@ export default function Footer() {
 
           {/* Platform Links */}
           <div>
-            <h3 className="font-semibold text-gray-900 mb-4">Platform</h3>
+            <h2 className="font-semibold text-gray-900 mb-4">Platform</h2>
             <ul className="space-y-3">
               {footerLinks.platform.map((link) => (
                 <li key={link.name}>
@@ -87,7 +87,7 @@ export default function Footer() {
 
           {/* Company Links */}
           <div>
-            <h3 className="font-semibold text-gray-900 mb-4">Company</h3>
+            <h2 className="font-semibold text-gray-900 mb-4">Company</h2>
             <ul className="space-y-3">
               {footerLinks.company.map((link) => (
                 <li key={link.name}>

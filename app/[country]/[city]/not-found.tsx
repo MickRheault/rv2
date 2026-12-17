@@ -10,6 +10,7 @@ export default function CityNotFound() {
           type="notFound"
           title="City Not Found"
           message="The city you're looking for doesn't exist in our database, doesn't belong to the specified country, or the URL format is invalid."
+          headingAs="h1"
           className="mt-16"
         />
         
@@ -45,9 +46,9 @@ export default function CityNotFound() {
 
         {/* Popular city suggestions */}
         <div className="mt-12 text-center">
-          <h3 className="text-lg font-medium text-gray-900 mb-4">
+          <h2 className="text-lg font-medium text-gray-900 mb-4">
             Popular Cities
-          </h3>
+          </h2>
           <div className="flex flex-wrap justify-center gap-3">
             <Link 
               href="/thailand/bangkok" 

@@ -179,7 +179,7 @@ export default function GoogleMap({
       {/* Address and Actions */}
       <div className="space-y-3">
         <div>
-          <h4 className="font-semibold text-gray-900 mb-1">Address</h4>
+          <h3 className="font-semibold text-gray-900 mb-1">Address</h3>
           <p className="text-gray-600">{address}</p>
         </div>
 

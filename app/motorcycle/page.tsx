@@ -1,12 +1,10 @@
 import { Metadata } from 'next'
 import Link from 'next/link'
 import { motorcycleService } from '@/services/motorcycles'
+import { generateMetadata as generateSEOMetadata, PAGE_CONFIGS } from '@/lib/seo/config'
 import { generateSlug, formatLocationName } from '@/lib/utils'
 
-export const metadata: Metadata = {
-    title: 'All Motorcycle Rentals by City',
-    description: 'Browse all available motorcycle rentals worldwide, organized by country and city.',
-}
+export const metadata: Metadata = generateSEOMetadata(PAGE_CONFIGS.motorcycleHub)
 
 export const revalidate = 86400 // Revalidate every 24 hours
 
@@ -91,9 +89,9 @@ export default async function MotorcycleHubPage() {
                                         return (
                                             <div key={cityId} className="flex flex-col gap-4">
                                                 <div className="flex items-baseline gap-3">
-                                                    <h3 className="text-lg font-semibold text-gray-800">
+                                                    <h2 className="text-lg font-semibold text-gray-800">
                                                         {cityData.cityName}
-                                                    </h3>
+                                                    </h2>
                                                     <span className="text-sm text-gray-500">
                                                         {countryData.countryName}
                                                     </span>

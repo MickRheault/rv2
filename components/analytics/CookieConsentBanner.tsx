@@ -87,9 +87,9 @@ export default function CookieConsentBanner() {
           // Simple banner
           <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
             <div className="flex-1">
-              <h3 className="font-semibold text-gray-900 mb-2">
+              <h2 className="font-semibold text-gray-900 mb-2">
                 We use cookies to enhance your experience
-              </h3>
+              </h2>
               <p className="text-sm text-gray-600">
                 We use cookies and similar technologies to improve your browsing experience, 
                   analyze site traffic, and provide personalized content. By clicking &quot;Accept All&quot;, 
@@ -128,9 +128,9 @@ export default function CookieConsentBanner() {
           // Detailed preferences
           <div className="max-w-2xl mx-auto">
             <div className="flex items-center justify-between mb-4">
-              <h3 className="text-lg font-semibold text-gray-900">
+              <h2 className="text-lg font-semibold text-gray-900">
                 Cookie Preferences
-              </h3>
+              </h2>
               <button
                 onClick={() => setShowPreferences(false)}
                 className="text-gray-400 hover:text-gray-600"
@@ -143,7 +143,7 @@ export default function CookieConsentBanner() {
               {/* Functional Cookies */}
               <div className="flex items-start justify-between">
                 <div className="flex-1 mr-4">
-                  <h4 className="font-medium text-gray-900">Functional Cookies</h4>
+                  <h3 className="font-medium text-gray-900">Functional Cookies</h3>
                   <p className="text-sm text-gray-600">
                     Essential for the website to function properly. These cannot be disabled.
                   </p>
@@ -162,7 +162,7 @@ export default function CookieConsentBanner() {
               {/* Analytics Cookies */}
               <div className="flex items-start justify-between">
                 <div className="flex-1 mr-4">
-                  <h4 className="font-medium text-gray-900">Analytics Cookies</h4>
+                  <h3 className="font-medium text-gray-900">Analytics Cookies</h3>
                   <p className="text-sm text-gray-600">
                     Help us understand how visitors interact with our website by collecting 
                     and reporting information anonymously.
@@ -184,7 +184,7 @@ export default function CookieConsentBanner() {
               {/* Marketing Cookies */}
               <div className="flex items-start justify-between">
                 <div className="flex-1 mr-4">
-                  <h4 className="font-medium text-gray-900">Marketing Cookies</h4>
+                  <h3 className="font-medium text-gray-900">Marketing Cookies</h3>
                   <p className="text-sm text-gray-600">
                     Used to track visitors across websites to display relevant advertisements 
                     and marketing campaigns.

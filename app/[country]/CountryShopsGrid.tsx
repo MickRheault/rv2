@@ -1,5 +1,6 @@
 'use client'
 
+import { BuildingStorefrontIcon } from '@heroicons/react/24/outline'
 import { ShopWithDetails } from '@/services/shops'
 import ShopCard from '@/components/shop/ShopCard'
 import ShopCardSkeleton from './ShopCardSkeleton'
@@ -32,7 +33,14 @@ export default function CountryShopsGrid({ shops, countryDisplayName, isLoading 
   }
 
   return (
-    <>
+    <section className="mt-8">
+      <div className="flex items-center gap-2 mb-3">
+        <BuildingStorefrontIcon className="w-5 h-5 text-gray-400" />
+        <h2 className="text-xl md:text-2xl font-bold text-gray-900">
+          Rental Shops in {countryDisplayName} ({shops.length})
+        </h2>
+      </div>
+
       {/* Results summary */}
       <div className="mb-6">
         <p className="text-gray-600">
@@ -68,6 +76,6 @@ export default function CountryShopsGrid({ shops, countryDisplayName, isLoading 
           className="mt-8"
         />
       )}
-    </>
+    </section>
   )
 }
