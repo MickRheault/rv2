@@ -37,9 +37,9 @@ export default function SameModelWidget({
                         <BuildingStorefrontIcon className="w-6 h-6 text-blue-600" />
                     </div>
                     <div>
-                        <h3 className="font-semibold text-gray-900">
+                        <h2 className="font-semibold text-gray-900">
                             {count} more {count === 1 ? 'shop' : 'shops'} offering this model
-                        </h3>
+                        </h2>
                         <p className="text-sm text-gray-600">
                             Compare prices in {countryName}
                         </p>

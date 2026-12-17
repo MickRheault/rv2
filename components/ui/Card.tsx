@@ -69,9 +69,13 @@ const CardHeader = forwardRef<HTMLDivElement, HTMLAttributes<HTMLDivElement>>(
 )
 CardHeader.displayName = 'CardHeader'
 
-const CardTitle = forwardRef<HTMLHeadingElement, HTMLAttributes<HTMLHeadingElement>>(
-  ({ className, ...props }, ref) => (
-    <h3
+interface CardTitleProps extends HTMLAttributes<HTMLHeadingElement> {
+  as?: 'h2' | 'h3' | 'h4'
+}
+
+const CardTitle = forwardRef<HTMLHeadingElement, CardTitleProps>(
+  ({ as: Component = 'h3', className, ...props }, ref) => (
+    <Component
       ref={ref}
       className={clsx('text-lg font-semibold leading-none tracking-tight', className)}
       {...props}

@@ -14,7 +14,8 @@ const inter = Inter({
   preload: true,
 })
 
-export const metadata: Metadata = generateSEOMetadata(PAGE_CONFIGS.home)
+const { url: _homeUrl, ...rootDefaultSEO } = PAGE_CONFIGS.home
+export const metadata: Metadata = generateSEOMetadata(rootDefaultSEO)
 
 export default function RootLayout({
   children,

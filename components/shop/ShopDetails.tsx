@@ -215,7 +215,7 @@ export default function ShopDetails({ shop, premium, shopReviews = [] }: ShopDet
           {rental_shop_inclusions.length > 0 && (
             <Card>
               <CardHeader>
-                <CardTitle className="flex items-center gap-2">
+                <CardTitle as="h2" className="flex items-center gap-2">
                   <CheckIcon className="w-5 h-5" />
                   What&apos;s Included
                 </CardTitle>
@@ -237,7 +237,7 @@ export default function ShopDetails({ shop, premium, shopReviews = [] }: ShopDet
           {rental_shop_conditions && rental_shop_conditions.length > 0 && (
             <Card>
               <CardHeader>
-                <CardTitle className="flex items-center gap-2">
+                <CardTitle as="h2" className="flex items-center gap-2">
                   <DocumentTextIcon className="w-5 h-5" />
                   Rental Conditions
                 </CardTitle>
@@ -248,9 +248,9 @@ export default function ShopDetails({ shop, premium, shopReviews = [] }: ShopDet
                     <div key={condition.id} className="border border-gray-200 rounded-lg p-3">
                       <div className="flex items-start justify-between">
                         <div className="flex-1">
-                          <h4 className="font-medium text-gray-900 text-sm">
+                          <h3 className="font-medium text-gray-900 text-sm">
                             {condition.condition_types?.name}
-                          </h4>
+                          </h3>
                           {condition.condition_types?.description && (
                             <p className="text-xs text-gray-500 mt-1">
                               {condition.condition_types.description}
@@ -277,7 +277,7 @@ export default function ShopDetails({ shop, premium, shopReviews = [] }: ShopDet
           {rental_shop_tours.length > 0 && (
             <Card>
               <CardHeader>
-                <CardTitle className="flex items-center gap-2">
+                <CardTitle as="h2" className="flex items-center gap-2">
                   <MapIcon className="w-5 h-5" />
                   Tours Available
                 </CardTitle>
@@ -286,7 +286,7 @@ export default function ShopDetails({ shop, premium, shopReviews = [] }: ShopDet
                 <div className="space-y-4">
                   {rental_shop_tours.map((tour) => (
                     <div key={tour.id} className="border border-gray-200 rounded-lg p-4">
-                      <h4 className="font-semibold text-gray-900 mb-2">{tour.name}</h4>
+                      <h3 className="font-semibold text-gray-900 mb-2">{tour.name}</h3>
                       <div className="flex flex-wrap gap-4 text-sm text-gray-600">
                         {tour.duration_text && (
                           <span>Duration: {tour.duration_text}</span>
@@ -311,7 +311,7 @@ export default function ShopDetails({ shop, premium, shopReviews = [] }: ShopDet
           {rental_shop_service_locations.length > 0 && (
             <Card>
               <CardHeader>
-                <CardTitle className="flex items-center gap-2">
+                <CardTitle as="h2" className="flex items-center gap-2">
                   <TruckIcon className="w-5 h-5" />
                   Pickup & Drop-off Locations
                 </CardTitle>
@@ -338,7 +338,7 @@ export default function ShopDetails({ shop, premium, shopReviews = [] }: ShopDet
           {premium?.isPremium && (
             <Card className="border-yellow-200 bg-gradient-to-br from-yellow-50 to-orange-50">
               <CardHeader>
-                <CardTitle className="flex items-center gap-2">
+                <CardTitle as="h2" className="flex items-center gap-2">
                   <span className="text-yellow-600">
                     {premium.premiumType === 'gold' && '⭐'}
                     {premium.premiumType === 'platinum' && '💎'}
@@ -388,7 +388,7 @@ export default function ShopDetails({ shop, premium, shopReviews = [] }: ShopDet
           {/* Location & Map */}
           <Card>
             <CardHeader>
-              <CardTitle>Location</CardTitle>
+              <CardTitle as="h2">Location</CardTitle>
             </CardHeader>
             <CardContent>
               <GoogleMap
@@ -406,17 +406,17 @@ export default function ShopDetails({ shop, premium, shopReviews = [] }: ShopDet
           {/* Contact Information */}
           <Card>
             <CardHeader>
-              <CardTitle>Contact Information</CardTitle>
+              <CardTitle as="h2">Contact Information</CardTitle>
             </CardHeader>
             <CardContent className="space-y-4">
               <div>
-                <h4 className="font-medium text-gray-900 mb-2">Address</h4>
+                <h3 className="font-medium text-gray-900 mb-2">Address</h3>
                 <p className="text-gray-600 text-sm">{full_address}</p>
               </div>
 
               {phoneAction && (
                 <div>
-                  <h4 className="font-medium text-gray-900 mb-2">Phone</h4>
+                  <h3 className="font-medium text-gray-900 mb-2">Phone</h3>
                   <a
                     href={phoneAction.href}
                     onClick={() => handleContactActivation(phoneAction, 'contact_info')}
@@ -434,7 +434,7 @@ export default function ShopDetails({ shop, premium, shopReviews = [] }: ShopDet
 
               {websiteAction && (
                 <div>
-                  <h4 className="font-medium text-gray-900 mb-2">
+                  <h3 className="font-medium text-gray-900 mb-2">
                     {websiteAction.classification.kind === 'referral' && websiteAction.classification.channel === 'messaging'
                       ? 'Messaging'
                       : websiteAction.classification.kind === 'referral' && websiteAction.classification.channel === 'social'
@@ -442,7 +442,7 @@ export default function ShopDetails({ shop, premium, shopReviews = [] }: ShopDet
                       : websiteAction.classification.kind === 'map'
                       ? 'Map'
                       : 'Website'}
-                  </h4>
+                  </h3>
                   <a
                     href={websiteAction.href}
                     target={websiteAction.external ? '_blank' : undefined}

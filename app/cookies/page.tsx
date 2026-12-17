@@ -1,3 +1,8 @@
+import type { Metadata } from 'next'
+import { generateMetadata as generateSEOMetadata, PAGE_CONFIGS } from '@/lib/seo/config'
+
+export const metadata: Metadata = generateSEOMetadata(PAGE_CONFIGS.cookies)
+
 export default function CookiesPage() {
   return (
     <div className="container-custom py-12">

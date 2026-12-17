@@ -1,13 +1,10 @@
 import locationService from '@/services/locations';
 import Link from 'next/link';
 import { Metadata } from 'next';
+import { generateMetadata as generateSEOMetadata, PAGE_CONFIGS } from '@/lib/seo/config';
 import { generateBrowsePageSchema, StructuredData } from '@/lib/seo/structured-data';
 
-export const metadata: Metadata = {
-  title: 'Browse Motorcycle Rentals by Location',
-  description:
-    'Explore motorcycle rental shops by country and city. Find the best rental locations worldwide.',
-};
+export const metadata: Metadata = generateSEOMetadata(PAGE_CONFIGS.browse);
 
 export const revalidate = 86400; // Revalidate every 24 hours
 

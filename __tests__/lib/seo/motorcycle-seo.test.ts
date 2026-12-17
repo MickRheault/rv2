@@ -19,7 +19,7 @@ describe('Motorcycle SEO & JSON-LD Model Year Range (#137)', () => {
       currency: '$',
     });
 
-    expect(seo.title).toBe('2015-2020 Honda CB500X Rental in Chiang Mai - Book Now');
+    expect(seo.title).toBe('2015-2020 Honda CB500X Rental in Chiang Mai');
     expect(seo.description).toContain('Rent a 2015-2020 Honda CB500X in Chiang Mai');
   });
 

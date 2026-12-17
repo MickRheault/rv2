@@ -1,6 +1,10 @@
+import type { Metadata } from 'next'
 import Image from 'next/image'
 import AuthTokenDetector from '@/components/auth/AuthTokenDetector'
 import HeroDiscoveryCard from '@/components/search/HeroDiscoveryCard'
+import { generateMetadata as generateSEOMetadata, PAGE_CONFIGS } from '@/lib/seo/config'
+
+export const metadata: Metadata = generateSEOMetadata(PAGE_CONFIGS.home)
 
 export default function Home() {
   return (
