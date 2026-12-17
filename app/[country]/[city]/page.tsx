@@ -1,21 +1,29 @@
-import { Suspense, cache } from 'react'
+import { cache } from 'react'
 import { Metadata } from 'next'
 import { notFound } from 'next/navigation'
 import { CityPageProps } from '@/types'
 import { validateLocationParam, formatLocationName, validateCountryCityCombo, isReservedRoute } from '@/lib/utils'
 import { locationService } from '@/services/locations'
 import { shopService } from '@/services/shops'
-import { PageLoading, ErrorState } from '@/components/ui/LoadingStates'
-import { StructuredData, generateLocationShopListingSchema } from '@/lib/seo/structured-data'
+import { ErrorState } from '@/components/ui/LoadingStates'
+import {
+  StructuredData,
+  generateBreadcrumbSchema,
+  generateFAQSchema,
+  generateLocationShopListingSchema,
+} from '@/lib/seo/structured-data'
 import { BuildingStorefrontIcon } from '@heroicons/react/24/outline'
 import CityShopsGrid from './CityShopsGrid'
 import LocationHeroBanner from '@/components/location/LocationHeroBanner'
 import { motorcycleService } from '@/services/motorcycles'
 import MotorcycleTable from '@/components/motorcycle/MotorcycleTable'
+import CityGuideSection from '@/components/seo/CityGuideSection'
+import { getCityGuideContent } from '@/lib/seo/city-content'
 import {
   extractDailyPriceRange,
   generateCitySEO,
   generateMetadata as generateSEOMetadata,
+  SITE_CONFIG,
 } from '@/lib/seo/config'
 
 // Revalidate city pages periodically
@@ -178,21 +186,44 @@ export default async function CityPage({ params }: CityPageProps) {
     // Fetch motorcycles for the city
     const motorcyclesResult = await getCityMotorcycles(cityData.id)
     const motorcycles = motorcyclesResult.motorcycles || []
+    const priceRange = extractDailyPriceRange(motorcycles)
 
-    // Generate JSON-LD structured data for the shop listings
-    const currentUrl = `https://globalmotorentals.com/${country}/${city}/`
+    const cityGuide = getCityGuideContent({
+      cityName: cityDisplayName,
+      countryName: countryDisplayName,
+      citySlug: city,
+      countrySlug: country,
+      metrics: {
+        shopCount: shops.length,
+        motorcycleCount: motorcyclesResult.total ?? motorcycles.length,
+        minPrice: priceRange?.minPrice,
+        maxPrice: priceRange?.maxPrice,
+        currency: priceRange?.currency,
+      },
+    })
+
+    // Generate JSON-LD structured data using canonical SITE_CONFIG.url origin
+    const siteOrigin = SITE_CONFIG.url.replace(/\/+$/, '')
+    const currentUrl = `${siteOrigin}/${country}/${city}`
     const structuredData = generateLocationShopListingSchema({
       location: `${cityDisplayName}, ${countryDisplayName}`,
       locationType: 'city',
       shops: shops,
       url: currentUrl,
     })
+    const breadcrumbSchema = generateBreadcrumbSchema([
+      { name: 'Home', url: '/' },
+      { name: 'Browse Locations', url: '/browse' },
+      { name: countryDisplayName, url: `/${country}` },
+      { name: `${cityDisplayName}, ${countryDisplayName}`, url: `/${country}/${city}` },
+    ])
+    const faqSchema = generateFAQSchema(cityGuide.faqs)
 
     return (
-      <Suspense fallback={
-        <PageLoading message={`Loading motorcycle rental shops in ${cityDisplayName}, ${countryDisplayName}...`} />
-      }>
+      <>
         <StructuredData schema={structuredData} />
+        <StructuredData schema={breadcrumbSchema} />
+        <StructuredData schema={faqSchema} />
         <main className="min-h-screen bg-gray-50">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
             <LocationHeroBanner
@@ -226,9 +257,12 @@ export default async function CityPage({ params }: CityPageProps) {
                 countryDisplayName={countryDisplayName}
               />
             </section>
+
+            {/* Server-rendered City Rental Guide & FAQ */}
+            <CityGuideSection guide={cityGuide} />
           </div>
         </main>
-      </Suspense>
+      </>
     )
   } catch (error: any) {
     // Let Next.js navigation errors (like notFound) bubble up without logging

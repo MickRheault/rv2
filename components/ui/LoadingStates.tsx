@@ -142,7 +142,7 @@ export function PageLoading({ message = 'Loading page...' }: { message?: string 
     <div className="min-h-screen flex items-center justify-center">
       <div className="text-center">
         <Spinner size="xl" className="mb-4" />
-        <h2 className="text-lg font-medium text-gray-900 mb-2">Loading</h2>
+        <p className="text-lg font-medium text-gray-900 mb-2">Loading</p>
         <p className="text-gray-600">{message}</p>
       </div>
     </div>
