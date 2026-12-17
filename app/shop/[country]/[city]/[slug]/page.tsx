@@ -19,10 +19,35 @@ import {
 } from '@/lib/seo/structured-data'
 import { parseShopLocation, validateShopLocation } from '@/lib/utils/urls'
 
+// Enable on-demand ISR for dynamic shop routes (24h revalidation) instead of per-request dynamic rendering
+export const dynamic = 'force-static'
+export const dynamicParams = true
 export const revalidate = 86400 // Revalidate every 24 hours
+
+function isNotFoundLookupError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false
+  const err = error as { code?: unknown; message?: unknown }
+  if (err.code === 'PGRST116' || err.code === '22P02') return true
+  if (typeof err.message === 'string') {
+    const msg = err.message.toLowerCase()
+    if (
+      msg.includes('not found') ||
+      msg.includes('not available') ||
+      msg.includes('location mismatch') ||
+      msg.includes('invalid input syntax for type uuid')
+    ) {
+      return true
+    }
+  }
+  return false
+}
 
 const getShopByLocationAndSlug = cache(async (countryName: string, cityName: string, slug: string) => {
   return shopService.getShopByLocationAndSlug(countryName, cityName, slug)
+})
+
+const getShopBySlug = cache(async (slug: string) => {
+  return shopService.getShopBySlug(slug)
 })
 
 interface ShopPageProps {
@@ -81,13 +106,21 @@ export default async function ShopPage({ params }: ShopPageProps) {
       parsedLocation: { countryName, cityName }
     })
     
-    let shop = await getShopByLocationAndSlug(countryName, cityName, slug)
+    let shop
+    try {
+      shop = await getShopByLocationAndSlug(countryName, cityName, slug)
+    } catch (lookupError) {
+      if (!isNotFoundLookupError(lookupError)) {
+        throw lookupError
+      }
+      shop = null
+    }
     
     // If location-based lookup fails, try fallback to just slug
     if (!shop) {
       console.log('🔄 Location-based lookup failed, trying fallback by slug only...')
       try {
-        shop = await shopService.getShopBySlug(slug)
+        shop = await getShopBySlug(slug)
         console.log('🎯 Fallback successful, found shop:', shop.provider_name)
         
         // Log the actual location vs expected
@@ -96,6 +129,9 @@ export default async function ShopPage({ params }: ShopPageProps) {
           'No location data'
         console.log('🗺️ Location mismatch - Expected:', `${countryName}, ${cityName}`, 'Actual:', actualLocation)
       } catch (fallbackError) {
+        if (!isNotFoundLookupError(fallbackError)) {
+          throw fallbackError
+        }
         console.log('❌ Fallback also failed')
         notFound()
       }
@@ -111,34 +147,33 @@ export default async function ShopPage({ params }: ShopPageProps) {
       console.log('⚠️ Location validation failed but proceeding for debugging')
     }
 
-    // Fetch premium information for the shop (use same method as search results)
-    let premium = undefined
-    try {
-      // Use the same method as search results for consistency
-      const premiumMap = await PremiumUtilsService.getPremiumEntities('rental_shop', [shop.id])
-      
-      const premiumInfo = premiumMap.get(shop.id)
-      
+    // Fetch premium status and published editorial reviews in parallel
+    const [premiumResult, reviewsResult] = await Promise.allSettled([
+      PremiumUtilsService.getPremiumEntities('rental_shop', [shop.id]),
+      shopReviewsService.getPublishedReviewsByShopId(shop.id),
+    ])
+
+    let premium: { isPremium: boolean; premiumType?: 'gold' | 'platinum' | 'featured'; boostScore?: number } = {
+      isPremium: false,
+    }
+    if (premiumResult.status === 'fulfilled') {
+      const premiumInfo = premiumResult.value.get(shop.id)
       if (premiumInfo) {
         premium = {
           isPremium: true,
           premiumType: premiumInfo.tier,
-          boostScore: premiumInfo.boostScore
+          boostScore: premiumInfo.boostScore,
         }
-      } else {
-        premium = { isPremium: false }
       }
-    } catch (error) {
-      console.error('Error fetching premium info:', error)
-      premium = { isPremium: false }
+    } else {
+      console.error('Error fetching premium info:', premiumResult.reason)
     }
 
-    // Fetch published GMR editorial reviews for this shop branch
     let shopReviews: PublicShopReviewTeaser[] = []
-    try {
-      shopReviews = await shopReviewsService.getPublishedReviewsByShopId(shop.id)
-    } catch (error) {
-      console.error('Error fetching shop reviews:', error)
+    if (reviewsResult.status === 'fulfilled') {
+      shopReviews = reviewsResult.value
+    } else {
+      console.error('Error fetching shop reviews:', reviewsResult.reason)
     }
 
     // Generate structured data for the shop
@@ -218,7 +253,13 @@ export default async function ShopPage({ params }: ShopPageProps) {
       throw error;
     }
 
+    if (isNotFoundLookupError(error)) {
+      notFound()
+    }
+
+    // Re-throw unexpected data/network errors so Next.js ISR keeps serving
+    // the last valid cached page on revalidation instead of caching a 404
     console.error('Error loading shop:', error)
-    notFound()
+    throw error
   }
 }

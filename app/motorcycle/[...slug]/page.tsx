@@ -1,6 +1,6 @@
 import { Metadata } from 'next'
 import { notFound, permanentRedirect } from 'next/navigation'
-import { Suspense, cache } from 'react'
+import { cache } from 'react'
 import Link from 'next/link'
 import { ArrowLeftIcon } from '@heroicons/react/24/outline'
 
@@ -24,7 +24,27 @@ import {
   shouldShowHeadlineFromPrefix,
 } from '@/lib/rental-offers'
 
+// Enable on-demand ISR for dynamic motorcycle routes (24h revalidation) instead of per-request dynamic rendering
+export const dynamic = 'force-static'
+export const dynamicParams = true
 export const revalidate = 86400 // Revalidate every 24 hours
+
+function isNotFoundLookupError(error: unknown): boolean {
+    if (!error || typeof error !== 'object') return false
+    const err = error as { code?: unknown; message?: unknown }
+    if (err.code === 'PGRST116' || err.code === '22P02') return true
+    if (typeof err.message === 'string') {
+        const msg = err.message.toLowerCase()
+        if (
+            msg.includes('not found') ||
+            msg.includes('not available') ||
+            msg.includes('invalid input syntax for type uuid')
+        ) {
+            return true
+        }
+    }
+    return false
+}
 
 const getMotorcycleById = cache(async (id: string) => {
     return motorcycleService.getMotorcycleById(id)
@@ -134,13 +154,57 @@ export default async function MotorcycleCatchAllPage({ params }: PageProps) {
 
 // --- Case 1 Logic: Motorcycle Details ---
 
+async function fetchRelatedMotorcycles(params: {
+    currentMotorcycleId: string
+    shopId: string
+    categoryId: string | null
+}): Promise<{ heading: string; motorcycles: any[] } | null> {
+    const { currentMotorcycleId, shopId, categoryId } = params
+    try {
+        // Get motorcycles from the same shop first
+        const shopMotorcycles = await motorcycleService.getMotorcyclesByShop(shopId, 6)
+        const filteredShopMotorcycles = shopMotorcycles.filter((m: any) => m.id !== currentMotorcycleId)
+
+        if (filteredShopMotorcycles.length > 0) {
+            return {
+                heading: 'More from this rental shop',
+                motorcycles: filteredShopMotorcycles.slice(0, 3),
+            }
+        }
+
+        // If no motorcycles from same shop, get similar motorcycles by category
+        if (categoryId) {
+            const categoryResult = await motorcycleService.getMotorcycles({
+                categoryId,
+                limit: 4
+            })
+            const filteredCategoryMotorcycles = categoryResult.motorcycles.filter((m: any) => m.id !== currentMotorcycleId)
+
+            if (filteredCategoryMotorcycles.length > 0) {
+                return {
+                    heading: 'Similar motorcycles',
+                    motorcycles: filteredCategoryMotorcycles.slice(0, 3),
+                }
+            }
+        }
+
+        return null
+    } catch (error) {
+        console.error('Error loading related motorcycles:', error)
+        return null
+    }
+}
+
 async function renderMotorcycleDetails(id: string) {
     let motorcycle: any
     try {
         motorcycle = await getMotorcycleById(id)
     } catch (error) {
+        if (isNotFoundLookupError(error)) {
+            notFound()
+        }
         console.error('Error loading motorcycle:', error)
-        notFound()
+        throw error
     }
 
     if (!motorcycle) {
@@ -152,91 +216,99 @@ async function renderMotorcycleDetails(id: string) {
         permanentRedirect(`/motorcycle/${mergedIntoId.trim()}`)
     }
 
-    try {
+    const countryCode = (motorcycle as any).rental_shops?.cities?.provinces?.country_code
+    const countryName = (motorcycle as any).rental_shops?.cities?.provinces?.countries?.name || ''
 
-        // Get count of same model motorcycles in the country
-        let sameModelCount = 0
-        let countryName = ''
-        try {
-            if ((motorcycle as any).model && (motorcycle as any).brand_id && (motorcycle as any).rental_shops?.cities?.provinces?.country_code) {
-                sameModelCount = await motorcycleService.getSameModelCountInCountry(
-                    (motorcycle as any).rental_shops.cities.provinces.country_code,
-                    (motorcycle as any).brand_id,
-                    (motorcycle as any).model,
-                    (motorcycle as any).id
-                )
-                countryName = (motorcycle as any).rental_shops.cities.provinces.countries?.name || ''
-            }
-        } catch (err) {
-            console.error('Error fetching same model motorcycles:', err)
-        }
+    // Fetch same-model count and related motorcycles in parallel
+    const [sameModelCount, related] = await Promise.all([
+        (motorcycle as any).model && (motorcycle as any).brand_id && countryCode
+            ? motorcycleService
+                  .getSameModelCountInCountry(
+                      countryCode,
+                      (motorcycle as any).brand_id,
+                      (motorcycle as any).model,
+                      (motorcycle as any).id
+                  )
+                  .catch((err) => {
+                      console.error('Error fetching same model motorcycles:', err)
+                      return 0
+                  })
+            : Promise.resolve(0),
+        fetchRelatedMotorcycles({
+            currentMotorcycleId: (motorcycle as any).id,
+            shopId: (motorcycle as any).shop_id,
+            categoryId: (motorcycle as any).category_id,
+        }),
+    ])
 
-        const hydratedOffers = hydrateRentalOffersFromRows((motorcycle as any).rental_offers)
+    const hydratedOffers = hydrateRentalOffersFromRows((motorcycle as any).rental_offers)
 
-        // Generate enhanced structured data for rich snippets
-        const structuredData = generateEnhancedMotorcycleSchema({
-            id: (motorcycle as any).id,
-            model: (motorcycle as any).model || undefined,
-            brand: (motorcycle as any).brands?.name || undefined,
-            year: (motorcycle as any).year || undefined,
-            year_to: (motorcycle as any).year_to || undefined,
-            category: (motorcycle as any).categories?.name || undefined,
-            description: `${(motorcycle as any).brands?.name || ''} ${(motorcycle as any).model || ''} motorcycle rental`.trim(),
-            image: (motorcycle as any).motorcycle_images?.[0]?.images?.url || undefined,
-            features: (motorcycle as any).motorcycle_features?.map((f: any) => f.features?.name).filter(Boolean),
-            engineSize: (motorcycle as any).engine_capacity_cc || undefined,
-            availability: isMotorcycleAvailable(motorcycle as any),
-            rentalOffers: hydratedOffers,
-            // Enhanced data from rental rate tiers
-            rentalRates: (motorcycle as any).rental_rate_tiers?.map((tier: any) => ({
-                rateText: `${tier.min_days}-${tier.max_days || '+'} day rate`,
-                minDays: tier.min_days,
-                maxDays: tier.max_days || undefined,
-                ratePerDay: tier.rate_per_day || undefined,
-                currency: tier.currency || (motorcycle as any).rental_rate_currency || undefined,
-            })) || ((motorcycle as any).rental_rate_per_day ? [{
-                rateText: 'Standard Rate',
-                minDays: 1,
-                maxDays: undefined,
-                ratePerDay: (motorcycle as any).rental_rate_per_day,
-                currency: (motorcycle as any).rental_rate_currency || undefined,
-            }] : []),
-            // Parse specifications from JSON if available
-            specifications: (motorcycle as any).specifications_details ?
-                (typeof (motorcycle as any).specifications_details === 'object' ?
-                    (motorcycle as any).specifications_details :
-                    undefined
-                ) : undefined,
-        })
+    // Generate enhanced structured data for rich snippets
+    const structuredData = generateEnhancedMotorcycleSchema({
+        id: (motorcycle as any).id,
+        model: (motorcycle as any).model || undefined,
+        brand: (motorcycle as any).brands?.name || undefined,
+        year: (motorcycle as any).year || undefined,
+        year_to: (motorcycle as any).year_to || undefined,
+        category: (motorcycle as any).categories?.name || undefined,
+        description: `${(motorcycle as any).brands?.name || ''} ${(motorcycle as any).model || ''} motorcycle rental`.trim(),
+        image: (motorcycle as any).motorcycle_images?.[0]?.images?.url || undefined,
+        features: (motorcycle as any).motorcycle_features?.map((f: any) => f.features?.name).filter(Boolean),
+        engineSize: (motorcycle as any).engine_capacity_cc || undefined,
+        availability: isMotorcycleAvailable(motorcycle as any),
+        rentalOffers: hydratedOffers,
+        // Enhanced data from rental rate tiers
+        rentalRates: (motorcycle as any).rental_rate_tiers?.map((tier: any) => ({
+            rateText: `${tier.min_days}-${tier.max_days || '+'} day rate`,
+            minDays: tier.min_days,
+            maxDays: tier.max_days || undefined,
+            ratePerDay: tier.rate_per_day || undefined,
+            currency: tier.currency || (motorcycle as any).rental_rate_currency || undefined,
+        })) || ((motorcycle as any).rental_rate_per_day ? [{
+            rateText: 'Standard Rate',
+            minDays: 1,
+            maxDays: undefined,
+            ratePerDay: (motorcycle as any).rental_rate_per_day,
+            currency: (motorcycle as any).rental_rate_currency || undefined,
+        }] : []),
+        // Parse specifications from JSON if available
+        specifications: (motorcycle as any).specifications_details ?
+            (typeof (motorcycle as any).specifications_details === 'object' ?
+                (motorcycle as any).specifications_details :
+                undefined
+            ) : undefined,
+    })
 
-        return (
-            <>
-                <StructuredData schema={structuredData} />
-                <div className="min-h-screen bg-gray-50">
-                    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-                        <div className="mb-8">
-                            <MotorcycleDetails
-                                motorcycle={motorcycle as any}
-                                sameModelCount={sameModelCount}
-                                countryName={countryName}
-                            />
-                        </div>
-
-                        {/* Related Motorcycles */}
-                        <RelatedMotorcycles
-                            currentMotorcycleId={(motorcycle as any).id}
-                            shopId={(motorcycle as any).shop_id}
-                            categoryId={(motorcycle as any).category_id}
-                            brandId={(motorcycle as any).brand_id}
+    return (
+        <>
+            <StructuredData schema={structuredData} />
+            <div className="min-h-screen bg-gray-50">
+                <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+                    <div className="mb-8">
+                        <MotorcycleDetails
+                            motorcycle={motorcycle as any}
+                            sameModelCount={sameModelCount}
+                            countryName={countryName}
                         />
                     </div>
+
+                    {/* Related Motorcycles */}
+                    {related && (
+                        <section>
+                            <h2 className="text-2xl font-bold text-gray-900 mb-6">
+                                {related.heading}
+                            </h2>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+                                {related.motorcycles.map((relatedBike: any) => (
+                                    <MotorcycleCard key={relatedBike.id} motorcycle={relatedBike} />
+                                ))}
+                            </div>
+                        </section>
+                    )}
                 </div>
-            </>
-        )
-    } catch (error) {
-        console.error('Error loading motorcycle:', error)
-        notFound()
-    }
+            </div>
+        </>
+    )
 }
 
 // --- Case 2 Logic: Same Model Page ---
@@ -244,15 +316,17 @@ async function renderMotorcycleDetails(id: string) {
 // --- Helper Logic ---
 
 const getSameModelData = cache(async (countrySlug: string, modelSlug: string) => {
-    // 1. Resolve Country
-    const countryData = await locationService.getCountryByName(countrySlug.replace(/-/g, ' '))
+    // 1. Resolve Country and Brands in parallel
+    const [countryData, brands] = await Promise.all([
+        locationService.getCountryByName(countrySlug.replace(/-/g, ' ')),
+        motorcycleService.getBrands(),
+    ])
 
     if (!countryData) {
         return null
     }
 
     // 2. Resolve Brand and Model from slug
-    const brands = await motorcycleService.getBrands()
     const matchingBrand = brands.find(b => {
         const brandSlug = generateSlug(b.name)
         return modelSlug.startsWith(brandSlug + '-')
@@ -360,70 +434,4 @@ async function renderSameModelPage(countrySlug: string, modelSlug: string) {
             </div>
         </div>
     )
-}
-
-// --- Components ---
-
-interface RelatedMotorcyclesProps {
-    currentMotorcycleId: string
-    shopId: string
-    categoryId: string | null
-    brandId: string
-}
-
-async function RelatedMotorcycles({
-    currentMotorcycleId,
-    shopId,
-    categoryId,
-    brandId
-}: RelatedMotorcyclesProps) {
-    try {
-        // Get motorcycles from the same shop first
-        const shopMotorcycles = await motorcycleService.getMotorcyclesByShop(shopId, 6)
-        const filteredShopMotorcycles = shopMotorcycles.filter((m: any) => m.id !== currentMotorcycleId)
-
-        if (filteredShopMotorcycles.length > 0) {
-            return (
-                <section>
-                    <h2 className="text-2xl font-bold text-gray-900 mb-6">
-                        More from this rental shop
-                    </h2>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-                        {filteredShopMotorcycles.slice(0, 3).map((motorcycle: any) => (
-                            <MotorcycleCard key={motorcycle.id} motorcycle={motorcycle} />
-                        ))}
-                    </div>
-                </section>
-            )
-        }
-
-        // If no motorcycles from same shop, get similar motorcycles by category
-        if (categoryId) {
-            const categoryResult = await motorcycleService.getMotorcycles({
-                categoryId,
-                limit: 4
-            })
-            const filteredCategoryMotorcycles = categoryResult.motorcycles.filter((m: any) => m.id !== currentMotorcycleId)
-
-            if (filteredCategoryMotorcycles.length > 0) {
-                return (
-                    <section>
-                        <h2 className="text-2xl font-bold text-gray-900 mb-6">
-                            Similar motorcycles
-                        </h2>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-                            {filteredCategoryMotorcycles.slice(0, 3).map((motorcycle: any) => (
-                                <MotorcycleCard key={motorcycle.id} motorcycle={motorcycle} />
-                            ))}
-                        </div>
-                    </section>
-                )
-            }
-        }
-
-        return null
-    } catch (error) {
-        console.error('Error loading related motorcycles:', error)
-        return null
-    }
 }
