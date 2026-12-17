@@ -593,10 +593,17 @@ export const shopService = {
     const shopSelect: string = `
         *,
         cities (
-          *,
+          id,
+          name,
+          province_id,
           provinces (
-            *,
-            countries (*)
+            id,
+            name,
+            country_code,
+            countries (
+              code,
+              name
+            )
           )
         ),
         business_statuses (*),

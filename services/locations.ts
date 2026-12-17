@@ -605,10 +605,17 @@ export const locationService = {
     const { data, error } = await supabase
       .from('cities')
       .select(`
-        *,
+        id,
+        name,
+        province_id,
         provinces!inner (
-          *,
-          countries!inner (*)
+          id,
+          name,
+          country_code,
+          countries!inner (
+            code,
+            name
+          )
         )
       `)
       .ilike('name', searchName)
