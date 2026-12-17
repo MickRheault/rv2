@@ -5,7 +5,6 @@ import { CityPageProps } from '@/types'
 import { validateLocationParam, formatLocationName, validateCountryCityCombo, isReservedRoute } from '@/lib/utils'
 import { locationService } from '@/services/locations'
 import { shopService } from '@/services/shops'
-import { ErrorState } from '@/components/ui/LoadingStates'
 import {
   StructuredData,
   generateBreadcrumbSchema,
@@ -26,7 +25,9 @@ import {
   SITE_CONFIG,
 } from '@/lib/seo/config'
 
-// Revalidate city pages periodically
+// Enable on-demand ISR for dynamic city routes (24h revalidation) instead of per-request dynamic rendering
+export const dynamic = 'force-static'
+export const dynamicParams = true
 export const revalidate = 86400 // Revalidate every 24 hours
 
 const getCountryByName = cache(async (country: string) => {
@@ -178,13 +179,13 @@ export default async function CityPage({ params }: CityPageProps) {
       notFound()
     }
 
-    // Fetch shops and motorcycles for this specific city
-    const shopsResult = await getCityShops(cityData.id)
+    // Fetch shops and motorcycles for this specific city in parallel
+    const [shopsResult, motorcyclesResult] = await Promise.all([
+      getCityShops(cityData.id),
+      getCityMotorcycles(cityData.id),
+    ])
 
     const shops = shopsResult.shops || []
-
-    // Fetch motorcycles for the city
-    const motorcyclesResult = await getCityMotorcycles(cityData.id)
     const motorcycles = motorcyclesResult.motorcycles || []
     const priceRange = extractDailyPriceRange(motorcycles)
 
@@ -270,46 +271,9 @@ export default async function CityPage({ params }: CityPageProps) {
       throw error;
     }
 
+    // Re-throw unexpected data/network errors so Next.js ISR keeps serving
+    // the last valid cached page on revalidation instead of caching an error response
     console.error('Error fetching city data:', error)
-
-    // Handle different types of errors more gracefully
-    if (error instanceof Error) {
-      // Network or connection errors
-      if (error.message.includes('fetch') || error.message.includes('network') || error.message.includes('timeout')) {
-        return (
-          <main className="min-h-screen bg-gray-50">
-            <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-              <ErrorState
-                type="network"
-                title="Connection Error"
-                message={`Unable to load rental shops for ${cityDisplayName}, ${countryDisplayName}. Please check your internet connection and try again.`}
-                onRetry={() => window.location.reload()}
-                className="mt-16"
-              />
-            </div>
-          </main>
-        )
-      }
-
-      // Database or service errors
-      if (error.message.includes('database') || error.message.includes('service')) {
-        return (
-          <main className="min-h-screen bg-gray-50">
-            <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-              <ErrorState
-                type="error"
-                title="Service Unavailable"
-                message={`We're having trouble loading rental shops for ${cityDisplayName}, ${countryDisplayName}. Please try again in a few moments.`}
-                onRetry={() => window.location.reload()}
-                className="mt-16"
-              />
-            </div>
-          </main>
-        )
-      }
-    }
-
-    // For unknown errors or data not found, use 404
-    notFound()
+    throw error
   }
 }
