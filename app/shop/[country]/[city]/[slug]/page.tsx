@@ -5,8 +5,18 @@ import { shopService } from '@/services/shops'
 import { shopReviewsService, type PublicShopReviewTeaser } from '@/services/shop-reviews'
 import { PremiumUtilsService } from '@/services/premium-listings'
 import ShopDetails from '@/components/shop/ShopDetails'
+import ShopFaqSection from '@/components/seo/ShopFaqSection'
 import { generateMetadata as generateSEOMetadata, generateShopSEO } from '@/lib/seo/config'
-import { StructuredData, generateRentalShopSchema, generateRentalServiceSchema, generateTourSchema, generateShopMotorcycleSchemas } from '@/lib/seo/structured-data'
+import { generateShopFAQs } from '@/lib/seo/shop-faq'
+import {
+  StructuredData,
+  generateBreadcrumbSchema,
+  generateFAQSchema,
+  generateRentalShopSchema,
+  generateRentalServiceSchema,
+  generateTourSchema,
+  generateShopMotorcycleSchemas,
+} from '@/lib/seo/structured-data'
 import { parseShopLocation, validateShopLocation } from '@/lib/utils/urls'
 
 export const revalidate = 86400 // Revalidate every 24 hours
@@ -169,10 +179,25 @@ export default async function ShopPage({ params }: ShopPageProps) {
     // Generate enhanced motorcycle schemas for all motorcycles offered by this shop
     const motorcycleSchemas = generateShopMotorcycleSchemas(shop)
 
+    // Generate compact visible shop FAQ and matching FAQPage + BreadcrumbList JSON-LD
+    const shopFaqs = generateShopFAQs(shop)
+    const faqSchema = generateFAQSchema(shopFaqs)
+    const displayCountry = shop.cities?.provinces?.countries?.name || countryName
+    const displayCity = shop.cities?.name || cityName
+    const breadcrumbSchema = generateBreadcrumbSchema([
+      { name: 'Home', url: '/' },
+      { name: 'Browse Locations', url: '/browse' },
+      { name: displayCountry, url: `/${country}` },
+      { name: displayCity, url: `/${country}/${city}` },
+      { name: shop.provider_name, url: `/shop/${country}/${city}/${slug}` },
+    ])
+
     return (
       <>
         <StructuredData schema={shopSchema} />
         <StructuredData schema={serviceSchema} />
+        <StructuredData schema={breadcrumbSchema} />
+        <StructuredData schema={faqSchema} />
         {tourSchemas.map((tourSchema, index) => (
           <StructuredData key={`tour-${index}`} schema={tourSchema} />
         ))}
@@ -182,6 +207,7 @@ export default async function ShopPage({ params }: ShopPageProps) {
         <div className="min-h-screen bg-gray-50">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
             <ShopDetails shop={shop} premium={premium} shopReviews={shopReviews} />
+            <ShopFaqSection shopName={shop.provider_name} faqs={shopFaqs} />
           </div>
         </div>
       </>

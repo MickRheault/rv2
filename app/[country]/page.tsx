@@ -1,16 +1,24 @@
-import { Suspense, cache } from 'react'
+import { cache } from 'react'
 import { Metadata } from 'next'
 import { notFound } from 'next/navigation'
 import { CountryPageProps, ContentSection } from '@/types'
 import { validateLocationParam, formatLocationName, isReservedRoute } from '@/lib/utils'
 import { locationService } from '@/services/locations'
 import { shopService } from '@/services/shops'
-import { PageLoading, ErrorState } from '@/components/ui/LoadingStates'
-import { StructuredData, generateLocationShopListingSchema } from '@/lib/seo/structured-data'
+import { ErrorState } from '@/components/ui/LoadingStates'
+import {
+  StructuredData,
+  generateBreadcrumbSchema,
+  generateLocationShopListingSchema,
+} from '@/lib/seo/structured-data'
 import CountryShopsGrid from './CountryShopsGrid'
 import LocationHeroBanner from '@/components/location/LocationHeroBanner'
 import CountryContentWrapper from '@/components/content/CountryContentWrapper'
-import { generateCountrySEO, generateMetadata as generateSEOMetadata } from '@/lib/seo/config'
+import {
+  generateCountrySEO,
+  generateMetadata as generateSEOMetadata,
+  SITE_CONFIG,
+} from '@/lib/seo/config'
 
 // Revalidate country pages periodically to pick up new content sections
 export const revalidate = 86400 // Revalidate every 24 hours
@@ -121,20 +129,25 @@ export default async function CountryPage({ params }: CountryPageProps) {
     const contentSections = (countryData.content_sections as unknown as ContentSection[]) || []
     console.log('Country:', countryData.code, 'Content sections:', contentSections.length)
 
-    // Generate JSON-LD structured data for the shop listings
-    const currentUrl = `https://globalmotorentals.com/${country}/`
+    // Generate JSON-LD structured data using canonical SITE_CONFIG.url origin
+    const siteOrigin = SITE_CONFIG.url.replace(/\/+$/, '')
+    const currentUrl = `${siteOrigin}/${country}`
     const structuredData = generateLocationShopListingSchema({
       location: countryDisplayName,
       locationType: 'country',
       shops: shops,
       url: currentUrl,
     })
+    const breadcrumbSchema = generateBreadcrumbSchema([
+      { name: 'Home', url: '/' },
+      { name: 'Browse Locations', url: '/browse' },
+      { name: countryDisplayName, url: `/${country}` },
+    ])
 
     return (
-      <Suspense fallback={
-        <PageLoading message={`Loading motorcycle rental shops in ${countryDisplayName}...`} />
-      }>
+      <>
         <StructuredData schema={structuredData} />
+        <StructuredData schema={breadcrumbSchema} />
         <main className="min-h-screen bg-gray-50">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
             <LocationHeroBanner
@@ -154,7 +167,7 @@ export default async function CountryPage({ params }: CountryPageProps) {
             </CountryContentWrapper>
           </div>
         </main>
-      </Suspense>
+      </>
     )
   } catch (error: any) {
     // Let Next.js navigation errors (like notFound) bubble up without logging

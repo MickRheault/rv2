@@ -1,0 +1,61 @@
+# Global Moto Rentals
+
+> Global Moto Rentals (https://www.globalmotorentals.com) is a worldwide motorcycle and scooter rental directory connecting riders with local rental shops. Riders can compare verified shop fleets, verbatim supplier rental rates (daily, package, hourly, monthly, or Price on request), inclusions, and rental conditions, then contact rental shops directly.
+
+## Machine-Readable Resources
+
+- [Sitemap](https://www.globalmotorentals.com/sitemap.xml): XML sitemap index covering countries, cities, rental shops, and motorcycle listings.
+- [Reviews Sitemap](https://www.globalmotorentals.com/reviews/sitemap.xml): XML sitemap for published first-hand field reviews of rental shops.
+- [OpenAPI Specification](https://www.globalmotorentals.com/openapi.json): Public REST API specification for querying locations, rental shops, and motorcycles.
+
+## Core Pages
+
+- [Home](https://www.globalmotorentals.com/): AI rental assistant and location search entry point.
+- [Browse Locations](https://www.globalmotorentals.com/browse): Directory of all countries and cities with listed rental shops.
+- [Motorcycles by Location](https://www.globalmotorentals.com/motorcycle): Catalog of available motorcycle models grouped by country and city.
+- [About Global Moto Rentals](https://www.globalmotorentals.com/about): Platform overview and mission.
+
+## Top City Rental Directories
+
+### Southeast Asia
+- [Bangkok, Thailand](https://www.globalmotorentals.com/thailand/bangkok): Motorcycle and scooter rental shops, fleet tables, and riding guide for Bangkok.
+- [Chiang Mai, Thailand](https://www.globalmotorentals.com/thailand/chiang-mai): Touring, dual-sport, and scooter rental shops for Chiang Mai and northern Thailand loops.
+- [Phuket, Thailand](https://www.globalmotorentals.com/thailand/phuket): Island scooter and motorcycle rental shops across Phuket.
+- [Koh Samui, Thailand](https://www.globalmotorentals.com/thailand/koh-samui): Scooter and motorbike rental providers on Koh Samui.
+- [Pattaya, Thailand](https://www.globalmotorentals.com/thailand/pattaya): Commuter scooters and big-bike rentals in Pattaya.
+- [Krabi, Thailand](https://www.globalmotorentals.com/thailand/krabi): Motorcycle and scooter rentals in Ao Nang and Krabi.
+- [Ho Chi Minh City, Vietnam](https://www.globalmotorentals.com/vietnam/ho-chi-minh-city): Urban scooters and cross-country touring fleets in Saigon.
+- [Hanoi, Vietnam](https://www.globalmotorentals.com/vietnam/hanoi): Dual-sport, touring, and scooter rentals for Hanoi and northern Vietnam.
+- [Siem Reap, Cambodia](https://www.globalmotorentals.com/cambodia/siem-reap): Scooter and dual-sport motorcycle rentals in Siem Reap.
+- [Bali, Indonesia](https://www.globalmotorentals.com/indonesia/bali): Scooter and motorcycle rentals across Bali.
+- [Cebu, Philippines](https://www.globalmotorentals.com/philippines/cebu): Motorcycle and scooter rental shops in Cebu.
+- [Siargao, Philippines](https://www.globalmotorentals.com/philippines/siargao): Island scooter rentals in Siargao.
+
+### Europe
+- [Barcelona, Spain](https://www.globalmotorentals.com/spain/barcelona): Scooter, touring, and adventure motorcycle rental shops in Barcelona.
+- [Rome, Italy](https://www.globalmotorentals.com/italy/rome): Urban scooter and touring motorcycle rentals in Rome.
+- [Athens, Greece](https://www.globalmotorentals.com/greece/athens): Scooter and mainland/island touring motorcycle rentals in Athens.
+- [Lisbon, Portugal](https://www.globalmotorentals.com/portugal/lisbon): Scooter and touring motorcycle rental shops in Lisbon.
+
+### South Asia & Americas
+- [Kathmandu, Nepal](https://www.globalmotorentals.com/nepal/kathmandu): Himalayan touring and dual-sport motorcycle rentals in Kathmandu.
+- [Medellin, Colombia](https://www.globalmotorentals.com/colombia/medellin): Adventure and dual-sport motorcycle rentals in Medellin.
+
+## Country Directories
+
+- [Thailand](https://www.globalmotorentals.com/thailand)
+- [Vietnam](https://www.globalmotorentals.com/vietnam)
+- [Spain](https://www.globalmotorentals.com/spain)
+- [Italy](https://www.globalmotorentals.com/italy)
+- [Greece](https://www.globalmotorentals.com/greece)
+- [Cambodia](https://www.globalmotorentals.com/cambodia)
+- [Portugal](https://www.globalmotorentals.com/portugal)
+- [Nepal](https://www.globalmotorentals.com/nepal)
+- [Indonesia](https://www.globalmotorentals.com/indonesia)
+- [Philippines](https://www.globalmotorentals.com/philippines)
+- [Colombia](https://www.globalmotorentals.com/colombia)
+
+## Data & Pricing Notes
+
+- Global Moto Rentals is a catalog and discovery directory, not a live booking engine. Riders contact listed shops directly to confirm date-specific availability and reserve vehicles.
+- Published prices reflect supplier-stated Rental Offers (daily, package, hourly, or monthly) verbatim without synthetic daily conversion. Confirmed listings without a published numeric tariff are labeled "Price on request".

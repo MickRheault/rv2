@@ -238,6 +238,22 @@ export function generateRentalShopSchema(shop: {
   };
 }
 
+function getSiteOrigin(): string {
+  return SITE_CONFIG.url.replace(/\/+$/, '');
+}
+
+function resolveSchemaUrl(pathOrUrl: string): string {
+  const trimmed = pathOrUrl.trim();
+  const origin = getSiteOrigin();
+  if (!trimmed || trimmed === '/') {
+    return origin;
+  }
+  if (/^https?:\/\//i.test(trimmed)) {
+    return trimmed.replace(/\/+$/, '');
+  }
+  return `${origin}${trimmed.startsWith('/') ? trimmed : `/${trimmed}`}`;
+}
+
 // Location-based shop listings schema
 export function generateLocationShopListingSchema(params: {
   location: string;
@@ -264,97 +280,57 @@ export function generateLocationShopListingSchema(params: {
   url: string;
 }) {
   const { location, locationType, shops, url } = params;
-  
+  const origin = getSiteOrigin();
+  const resolvedUrl = resolveSchemaUrl(url);
+
   return {
     '@context': 'https://schema.org',
     '@type': 'CollectionPage',
-    '@id': url,
+    '@id': resolvedUrl,
     name: `Motorcycle Rental Shops in ${location}`,
     description: `Find and compare motorcycle rental shops in ${location}. Browse ${shops.length} rental businesses offering bikes, scooters, and motorcycle rentals.`,
-    url,
+    url: resolvedUrl,
     mainEntity: {
       '@type': 'ItemList',
       name: `Motorcycle Rental Shops in ${location}`,
       description: `Complete list of motorcycle rental businesses in ${location}`,
       numberOfItems: shops.length,
-      itemListElement: shops.map((shop, index) => ({
-        '@type': 'ListItem',
-        position: index + 1,
-        item: {
-          '@type': 'LocalBusiness',
-          '@id': `${SITE_CONFIG.url}${shop.cities?.provinces?.countries?.name && shop.cities?.name ? `/shop/${shop.cities.provinces.countries.name.toLowerCase().replace(/\s+/g, '-')}/${shop.cities.name.toLowerCase().replace(/\s+/g, '-')}/${shop.slug}` : `/shop/${shop.slug}`}`,
-          name: shop.provider_name,
-          url: `${SITE_CONFIG.url}${shop.cities?.provinces?.countries?.name && shop.cities?.name ? `/shop/${shop.cities.provinces.countries.name.toLowerCase().replace(/\s+/g, '-')}/${shop.cities.name.toLowerCase().replace(/\s+/g, '-')}/${shop.slug}` : `/shop/${shop.slug}`}`,
-          telephone: shop.phone || undefined,
-          sameAs: shop.website ? [shop.website] : undefined,
-          address: {
-            '@type': 'PostalAddress',
-            streetAddress: shop.full_address || undefined,
-            addressLocality: shop.cities?.name,
-            addressRegion: shop.cities?.provinces?.name,
-            addressCountry: shop.cities?.provinces?.countries?.name,
+      itemListElement: shops.map((shop, index) => {
+        const shopPath =
+          shop.cities?.provinces?.countries?.name && shop.cities?.name
+            ? `/shop/${shop.cities.provinces.countries.name.toLowerCase().replace(/\s+/g, '-')}/${shop.cities.name.toLowerCase().replace(/\s+/g, '-')}/${shop.slug}`
+            : `/shop/${shop.slug}`;
+        const shopUrl = `${origin}${shopPath}`;
+
+        return {
+          '@type': 'ListItem',
+          position: index + 1,
+          item: {
+            '@type': 'LocalBusiness',
+            '@id': shopUrl,
+            name: shop.provider_name,
+            url: shopUrl,
+            telephone: shop.phone || undefined,
+            sameAs: shop.website ? [shop.website] : undefined,
+            address: {
+              '@type': 'PostalAddress',
+              streetAddress: shop.full_address || undefined,
+              addressLocality: shop.cities?.name,
+              addressRegion: shop.cities?.provinces?.name,
+              addressCountry: shop.cities?.provinces?.countries?.name,
+            },
+            aggregateRating: shop.rating ? {
+              '@type': 'AggregateRating',
+              ratingValue: shop.rating,
+            } : undefined,
+            serviceType: 'Motorcycle Rental',
+            areaServed: {
+              '@type': locationType === 'city' ? 'City' : 'Country',
+              name: locationType === 'city' ? shop.cities?.name : shop.cities?.provinces?.countries?.name,
+            },
           },
-          aggregateRating: shop.rating ? {
-            '@type': 'AggregateRating',
-            ratingValue: shop.rating,
-          } : undefined,
-          serviceType: 'Motorcycle Rental',
-          areaServed: {
-            '@type': locationType === 'city' ? 'City' : 'Country',
-            name: locationType === 'city' ? shop.cities?.name : shop.cities?.provinces?.countries?.name,
-          },
-        },
-      })),
-    },
-    breadcrumb: {
-      '@type': 'BreadcrumbList',
-      itemListElement: locationType === 'city' 
-        ? [
-            {
-              '@type': 'ListItem',
-              position: 1,
-              name: 'Home',
-              item: SITE_CONFIG.url,
-            },
-            {
-              '@type': 'ListItem',
-              position: 2,
-              name: 'Browse Locations',
-              item: `${SITE_CONFIG.url}/browse`,
-            },
-            {
-              '@type': 'ListItem',
-              position: 3,
-              name: shops[0]?.cities?.provinces?.countries?.name || 'Country',
-              item: `${SITE_CONFIG.url}/${shops[0]?.cities?.provinces?.countries?.name?.toLowerCase().replace(/\s+/g, '-')}/`,
-            },
-            {
-              '@type': 'ListItem',
-              position: 4,
-              name: `${location} Motorcycle Rentals`,
-              item: url,
-            },
-          ]
-        : [
-            {
-              '@type': 'ListItem',
-              position: 1,
-              name: 'Home',
-              item: SITE_CONFIG.url,
-            },
-            {
-              '@type': 'ListItem',
-              position: 2,
-              name: 'Browse Locations',
-              item: `${SITE_CONFIG.url}/browse`,
-            },
-            {
-              '@type': 'ListItem',
-              position: 3,
-              name: `${location} Motorcycle Rentals`,
-              item: url,
-            },
-          ],
+        };
+      }),
     },
   };
 }
@@ -368,24 +344,26 @@ export function generateBreadcrumbSchema(breadcrumbs: { name: string; url: strin
       '@type': 'ListItem',
       position: index + 1,
       name: crumb.name,
-      item: `${SITE_CONFIG.url}${crumb.url}`,
+      item: resolveSchemaUrl(crumb.url),
     })),
   };
 }
 
-// FAQ schema for help/support pages
+// FAQ schema sourced directly from visible on-page FAQs
 export function generateFAQSchema(faqs: { question: string; answer: string }[]) {
   return {
     '@context': 'https://schema.org',
     '@type': 'FAQPage',
-    mainEntity: faqs.map(faq => ({
-      '@type': 'Question',
-      name: faq.question,
-      acceptedAnswer: {
-        '@type': 'Answer',
-        text: faq.answer,
-      },
-    })),
+    mainEntity: faqs
+      .filter((faq) => faq.question.trim().length > 0 && faq.answer.trim().length > 0)
+      .map((faq) => ({
+        '@type': 'Question',
+        name: faq.question.trim(),
+        acceptedAnswer: {
+          '@type': 'Answer',
+          text: faq.answer.trim(),
+        },
+      })),
   };
 }
 
