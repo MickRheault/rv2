@@ -17,6 +17,12 @@ import {
     parseBrandCreatePayload,
     parseCategoryCreatePayload,
 } from '@/lib/api/reference-catalog';
+import {
+    applyChangeProposalInputShape,
+    applyChangeProposalsBatchInputShape,
+    applyChangeProposalViaMcp,
+    applyChangeProposalsBatchViaMcp,
+} from '@/lib/mcp/change-proposal-apply';
 
 function getApiBaseUrl(): string {
     return process.env.NEXT_PUBLIC_SITE_URL
@@ -856,6 +862,58 @@ const handler = createMcpHandler(
                     return { content: [{ type: 'text', text: 'Error: Admin access required' }], isError: true };
                 }
                 const result = await apiPut(`/motorcycles/${motorcycle_id}/features`, getMcpKeyAdmin(), { feature_ids });
+                return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+            })
+        );
+
+        // ============================================
+        // CHANGE PROPOSAL APPROVAL TOOLS (admin)
+        // ============================================
+
+        server.registerTool(
+            'apply_change_proposal',
+            {
+                title: 'Apply Change Proposal',
+                description:
+                    'Apply a single explicitly reviewed Change Proposal (requires admin key). Requires explicit proposalId, expectedVersion, and the exact complete list of all pending actionable approvedItemIds. Rejects non-pending, failed, or partial proposals, any current unresolved reconciliation report entries across all pages (ignoring historic shop flags), and replays. Verifies persisted state after apply and purges public cache.',
+                inputSchema: applyChangeProposalInputShape,
+            },
+            withToolErrorHandling(async (params, extra) => {
+                if (getAccessLevel(extra?.authInfo) !== 'admin') {
+                    return { content: [{ type: 'text', text: 'Error: Admin access required' }], isError: true };
+                }
+
+                const result = await applyChangeProposalViaMcp(params);
+                if (!result.success) {
+                    return {
+                        content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
+                        isError: true,
+                    };
+                }
+                return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+            })
+        );
+
+        server.registerTool(
+            'apply_change_proposals_batch',
+            {
+                title: 'Apply Change Proposals Batch',
+                description:
+                    'Sequentially apply a batch of explicitly reviewed Change Proposals (requires admin key). Each proposal must supply proposalId, expectedVersion, and the exact complete list of all pending actionable approvedItemIds. Enforces all pending/clean/non-unresolved/no-replay guardrails per proposal, verifies each after apply, returns per-proposal counts, skips, and errors, and purges public cache once when any proposal applies.',
+                inputSchema: applyChangeProposalsBatchInputShape,
+            },
+            withToolErrorHandling(async (params, extra) => {
+                if (getAccessLevel(extra?.authInfo) !== 'admin') {
+                    return { content: [{ type: 'text', text: 'Error: Admin access required' }], isError: true };
+                }
+
+                const result = await applyChangeProposalsBatchViaMcp(params);
+                if (result.summary.appliedProposals === 0) {
+                    return {
+                        content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
+                        isError: true,
+                    };
+                }
                 return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
             })
         );

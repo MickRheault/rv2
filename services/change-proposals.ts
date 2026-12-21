@@ -3784,7 +3784,7 @@ export class ChangeProposalService {
   static async apply(
     proposalId: string,
     approvedItemIds: string[],
-    options: { expectedVersion?: number; actorId?: string | null; notes?: string | null } = {}
+    options: { expectedVersion?: number; actorId?: string | null; requirePendingApplication?: boolean; notes?: string | null } = {}
   ) {
     return ChangeProposalService.executeApply(
       proposalId,
@@ -3796,7 +3796,7 @@ export class ChangeProposalService {
   private static async executeApply(
     proposalId: string,
     selection: { approveAll: true } | { approveAll: false; approvedItemIds: string[] },
-    options: { expectedVersion?: number; actorId?: string | null; notes?: string | null } = {}
+    options: { expectedVersion?: number; actorId?: string | null; requirePendingApplication?: boolean; notes?: string | null } = {}
   ) {
     const supabase = getSupabaseAdmin();
     const actorId = sanitizeOptionalUuid(options?.actorId);
@@ -3885,6 +3885,17 @@ export class ChangeProposalService {
     }
 
     const approvedItems = pendingMutableItems.filter((i) => approvedSet.has(i.id));
+
+    // MCP approvals are bound to a complete, explicitly reviewed snapshot.
+    if (options.requirePendingApplication && (
+      proposal.status !== 'pending' || proposal.application_status !== 'pending' ||
+      typeof proposal.version !== 'number' || parsedExpectedVersion === undefined ||
+      selection.approveAll || !approvedSet.size || approvedSet.size !== selection.approvedItemIds.length ||
+      approvedItems.length !== approvedSet.size || approvedItems.length !== mutableItems.length ||
+      mutableItems.some(item => item.status !== 'pending')
+    )) {
+      throw new ProposalVersionConflictError('Reviewed proposal or item selection is no longer pending.');
+    }
 
     // 3. Revalidate geodata immutability, ownership, pricing, motorcycle categories, motorcycle conditions, and before-state freshness across all approved items
     const hasApprovedBikeCategories = approvedItems.some(
@@ -4329,13 +4340,15 @@ export class ChangeProposalService {
     // Atomically claim versioned proposals ('pending' -> 'reviewing') before mutating live inventory
     const usesVersionedCas = typeof proposal.version === 'number';
     if (usesVersionedCas) {
-      const { data: claimedRows, error: claimErr } = await (supabase
+      const claim = (supabase
         .from('change_proposals') as any)
         .update({ status: 'reviewing' })
         .eq('id', proposalId)
         .eq('status', 'pending')
-        .eq('version', currentVersion)
-        .select('id');
+        .eq('version', currentVersion);
+      // A competing failed apply may release the lock without incrementing version.
+      if (options.requirePendingApplication) claim.eq('application_status', 'pending');
+      const { data: claimedRows, error: claimErr } = await claim.select('id');
       if (claimErr) {
         throw new Error(`Failed to claim proposal '${proposalId}' for apply: ${claimErr.message}`);
       }
