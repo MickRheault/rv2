@@ -17,7 +17,6 @@ import {
   NormalizedRentalOffer,
   projectOffersToLegacyDaily,
   RentalOfferConflictError,
-  validateAndNormalizeRentalOffers,
 } from '@/lib/rental-offers';
 import {
   ApplicationStatus,
@@ -36,6 +35,7 @@ import {
   computeCanonicalSha256Digest,
   normalizeAndValidateReconciliationReport,
   normalizeOptionalProposalOriginalOffers,
+  normalizeProposalOriginalOffersSnapshot,
   normalizeScopeForComparison,
   planCandidateOperations,
   stripIdsFromNormalizedOffers,
@@ -649,7 +649,7 @@ function canonicalizeOffersForComparison(
     } else if (rawOffers[0] && typeof rawOffers[0] === 'object' && 'offer_type' in rawOffers[0]) {
       normalized = hydrateRentalOffersFromRows(rawOffers);
     } else {
-      normalized = validateAndNormalizeRentalOffers(rawOffers, { requireNonEmpty: false });
+      normalized = normalizeProposalOriginalOffersSnapshot(rawOffers);
     }
   } catch {
     return null;
@@ -1354,8 +1354,12 @@ function enforceAndCaptureProposalItemOfferBaseline(item: any, liveRow: any): vo
     }
 
     const nextOrig = item.original_data ? { ...item.original_data } : {};
-    if (nextOrig.offers === undefined) {
-      nextOrig.offers = stripIdsFromNormalizedOffers(liveOffers);
+    if (nextOrig.offers === undefined || nextOrig.offers === null) {
+      if (liveOffers.length > 0) {
+        nextOrig.offers = stripIdsFromNormalizedOffers(liveOffers);
+      } else {
+        delete nextOrig.offers;
+      }
     }
     if (nextOrig.rates === undefined && liveProjectedRates.length > 0) {
       nextOrig.rates = liveProjectedRates;
@@ -1390,9 +1394,28 @@ function enforceAndCaptureProposalItemOfferBaseline(item: any, liveRow: any): vo
   if (item.action === 'delist' || (item.action === 'update' && (hasOffersUpdate || hasRatesUpdate))) {
     const nextOrig = item.original_data ? { ...item.original_data } : {};
     let mutatedOrig = false;
-    if (nextOrig.offers === undefined) {
-      nextOrig.offers = stripIdsFromNormalizedOffers(liveOffers);
-      mutatedOrig = true;
+    if (nextOrig.offers === undefined || nextOrig.offers === null) {
+      if (liveOffers.length === 0 && hasLivePricing) {
+        if (item.action === 'update' && hasOffersUpdate) {
+          throw new ProposalItemValidationError(
+            `Cannot capture originalData.offers snapshot for motorcycle '${item.entity_id}': live pricing exists in the database but could not be normalized into rental offers.`
+          );
+        }
+        if (nextOrig.offers === null) {
+          delete nextOrig.offers;
+          mutatedOrig = true;
+        }
+        if (
+          nextOrig.rental_rate_per_day === undefined &&
+          liveRow.rental_rate_per_day !== undefined
+        ) {
+          nextOrig.rental_rate_per_day = liveRow.rental_rate_per_day ?? null;
+          mutatedOrig = true;
+        }
+      } else {
+        nextOrig.offers = stripIdsFromNormalizedOffers(liveOffers);
+        mutatedOrig = true;
+      }
     }
     if (
       nextOrig.rates === undefined &&

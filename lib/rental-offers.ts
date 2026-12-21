@@ -564,7 +564,11 @@ function buildExtensionDuplicateSignature(ext: NormalizedRentalOfferExtension): 
 
 export function validateAndNormalizeRentalOffers(
   rawOffers: unknown,
-  options: { requireNonEmpty?: boolean; fieldPath?: string } = {}
+  options: {
+    requireNonEmpty?: boolean;
+    fieldPath?: string;
+    allowOverlappingDailyBrackets?: boolean;
+  } = {}
 ): NormalizedRentalOffer[] {
   const basePath = options.fieldPath ?? 'offers';
   if (!Array.isArray(rawOffers)) {
@@ -707,29 +711,31 @@ export function validateAndNormalizeRentalOffers(
     normalized.push(offer);
   }
 
-  const unlabeledDailyByCurrency = new Map<string, NormalizedRentalOffer[]>();
-  for (const offer of normalized) {
-    if (
-      offer.offerType === 'daily' &&
-      offer.supplierLabel === null &&
-      !isCalendarRestrictedOffer(offer)
-    ) {
-      const group = unlabeledDailyByCurrency.get(offer.currency) || [];
-      group.push(offer);
-      unlabeledDailyByCurrency.set(offer.currency, group);
+  if (!options.allowOverlappingDailyBrackets) {
+    const unlabeledDailyByCurrency = new Map<string, NormalizedRentalOffer[]>();
+    for (const offer of normalized) {
+      if (
+        offer.offerType === 'daily' &&
+        offer.supplierLabel === null &&
+        !isCalendarRestrictedOffer(offer)
+      ) {
+        const group = unlabeledDailyByCurrency.get(offer.currency) || [];
+        group.push(offer);
+        unlabeledDailyByCurrency.set(offer.currency, group);
+      }
     }
-  }
 
-  for (const [currency, dailyGroup] of unlabeledDailyByCurrency.entries()) {
-    const sorted = [...dailyGroup].sort((a, b) => a.minDuration - b.minDuration);
-    for (let i = 0; i < sorted.length - 1; i++) {
-      const current = sorted[i];
-      const next = sorted[i + 1];
-      const currentMax = current.maxDuration ?? Number.POSITIVE_INFINITY;
-      if (currentMax >= next.minDuration) {
-        throw new RentalOfferValidationError(
-          `Overlapping unlabeled daily rate brackets in ${currency}: ${current.minDuration}-${current.maxDuration ?? '∞'} days overlaps ${next.minDuration}-${next.maxDuration ?? '∞'} days`
-        );
+    for (const [currency, dailyGroup] of unlabeledDailyByCurrency.entries()) {
+      const sorted = [...dailyGroup].sort((a, b) => a.minDuration - b.minDuration);
+      for (let i = 0; i < sorted.length - 1; i++) {
+        const current = sorted[i];
+        const next = sorted[i + 1];
+        const currentMax = current.maxDuration ?? Number.POSITIVE_INFINITY;
+        if (currentMax >= next.minDuration) {
+          throw new RentalOfferValidationError(
+            `Overlapping unlabeled daily rate brackets in ${currency}: ${current.minDuration}-${current.maxDuration ?? '∞'} days overlaps ${next.minDuration}-${next.maxDuration ?? '∞'} days`
+          );
+        }
       }
     }
   }
@@ -875,7 +881,10 @@ export function hydrateRentalOffersFromRows(rows: any[] | null | undefined): Nor
   return sortRentalOffersByPersistedOrder(hydrated);
 }
 
-export function convertLegacyRateTiersToOffers(rateTiers: any[]): NormalizedRentalOffer[] {
+export function convertLegacyRateTiersToOffers(
+  rateTiers: any[],
+  options?: { allowOverlappingDailyBrackets?: boolean }
+): NormalizedRentalOffer[] {
   if (!Array.isArray(rateTiers)) {
     throw new RentalOfferValidationError('rate_tiers must be an array');
   }
@@ -900,7 +909,10 @@ export function convertLegacyRateTiersToOffers(rateTiers: any[]): NormalizedRent
     };
   });
 
-  return validateAndNormalizeRentalOffers(mapped, { fieldPath: 'rate_tiers' });
+  return validateAndNormalizeRentalOffers(mapped, {
+    fieldPath: 'rate_tiers',
+    allowOverlappingDailyBrackets: options?.allowOverlappingDailyBrackets,
+  });
 }
 
 export function hasUnrepresentableLegacyDailyOffers(offers: NormalizedRentalOffer[]): boolean {
@@ -924,6 +936,7 @@ export function resolveFallbackRentalOffers(input: {
   rentalRatePerDay?: number | null;
   rentalRateCurrency?: string | null;
   strictTierValidation?: boolean;
+  allowOverlappingDailyBrackets?: boolean;
 }): NormalizedRentalOffer[] {
   const hydrated = hydrateRentalOffersFromRows(input.rentalOffersRows);
   if (hydrated.length > 0) {
@@ -931,11 +944,12 @@ export function resolveFallbackRentalOffers(input: {
   }
 
   if (Array.isArray(input.rentalRateTiers) && input.rentalRateTiers.length > 0) {
+    const tierOpts = { allowOverlappingDailyBrackets: input.allowOverlappingDailyBrackets };
     if (input.strictTierValidation) {
-      return convertLegacyRateTiersToOffers(input.rentalRateTiers);
+      return convertLegacyRateTiersToOffers(input.rentalRateTiers, tierOpts);
     }
     try {
-      return convertLegacyRateTiersToOffers(input.rentalRateTiers);
+      return convertLegacyRateTiersToOffers(input.rentalRateTiers, tierOpts);
     } catch {
       // Fall through to scalar fallback if un-backfilled fractional legacy tiers exist
     }

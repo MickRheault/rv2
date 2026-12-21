@@ -2130,4 +2130,888 @@ describe('Flexible Rental Offers across Agent Tasks & Change Proposals (#211)', 
       expect(advCandAfter.resolved_motorcycle_id).toBeNull();
     });
   });
+
+  describe('Bug #286: Overlapping legacy originalData.offers snapshots & strict replacement pricing', () => {
+    const LEGACY_OVERLAPPING_VND_OFFERS = [
+      {
+        offerType: 'daily' as const,
+        amount: 120000,
+        currency: 'VND',
+        billingBasis: 'per_day' as const,
+        durationUnit: 'day' as const,
+        minDuration: 1,
+        maxDuration: null,
+      },
+      {
+        offerType: 'daily' as const,
+        amount: 100000,
+        currency: 'VND',
+        billingBasis: 'per_day' as const,
+        durationUnit: 'day' as const,
+        minDuration: 7,
+        maxDuration: 30,
+      },
+      {
+        offerType: 'daily' as const,
+        amount: 67000,
+        currency: 'VND',
+        billingBasis: 'per_day' as const,
+        durationUnit: 'day' as const,
+        minDuration: 30,
+        maxDuration: null,
+      },
+    ];
+
+    const VALID_REPLACEMENT_VND_OFFERS = [
+      {
+        offerType: 'daily' as const,
+        amount: 120000,
+        currency: 'VND',
+        billingBasis: 'per_day' as const,
+        durationUnit: 'day' as const,
+        minDuration: 1,
+        maxDuration: 4,
+      },
+      {
+        offerType: 'daily' as const,
+        amount: 110000,
+        currency: 'VND',
+        billingBasis: 'per_day' as const,
+        durationUnit: 'day' as const,
+        minDuration: 5,
+        maxDuration: 10,
+      },
+      {
+        offerType: 'daily' as const,
+        amount: 100000,
+        currency: 'VND',
+        billingBasis: 'per_day' as const,
+        durationUnit: 'day' as const,
+        minDuration: 11,
+        maxDuration: null,
+      },
+    ];
+
+    function seedOverlappingLegacyVndBike(options: { tiersOnly?: boolean } = {}) {
+      const pcx = dbState.motorcycle_rentals.find((b) => b.id === EXISTING_PCX_ID)!;
+      pcx.rental_rate_per_day = 120000;
+      pcx.rental_rate_currency = 'VND';
+
+      dbState.rental_rate_tiers = [
+        {
+          id: 'legacy-tier-1',
+          motorcycle_id: EXISTING_PCX_ID,
+          min_days: 1,
+          max_days: null,
+          rate_per_day: 120000,
+          currency: 'VND',
+        },
+        {
+          id: 'legacy-tier-7-30',
+          motorcycle_id: EXISTING_PCX_ID,
+          min_days: 7,
+          max_days: 30,
+          rate_per_day: 100000,
+          currency: 'VND',
+        },
+        {
+          id: 'legacy-tier-30',
+          motorcycle_id: EXISTING_PCX_ID,
+          min_days: 30,
+          max_days: null,
+          rate_per_day: 67000,
+          currency: 'VND',
+        },
+      ];
+
+      dbState.rental_offers = options.tiersOnly
+        ? []
+        : [
+            {
+              id: 'legacy-offer-1',
+              motorcycle_id: EXISTING_PCX_ID,
+              parent_offer_id: null,
+              offer_type: 'daily',
+              amount: 120000,
+              currency: 'VND',
+              billing_basis: 'per_day',
+              duration_unit: 'day',
+              min_duration: 1,
+              max_duration: null,
+              min_commitment_value: null,
+              min_commitment_unit: null,
+              billing_increment_value: null,
+              billing_increment_unit: null,
+              supplier_label: null,
+              is_from: false,
+              sort_order: 0,
+            },
+            {
+              id: 'legacy-offer-7-30',
+              motorcycle_id: EXISTING_PCX_ID,
+              parent_offer_id: null,
+              offer_type: 'daily',
+              amount: 100000,
+              currency: 'VND',
+              billing_basis: 'per_day',
+              duration_unit: 'day',
+              min_duration: 7,
+              max_duration: 30,
+              min_commitment_value: null,
+              min_commitment_unit: null,
+              billing_increment_value: null,
+              billing_increment_unit: null,
+              supplier_label: null,
+              is_from: false,
+              sort_order: 1,
+            },
+            {
+              id: 'legacy-offer-30',
+              motorcycle_id: EXISTING_PCX_ID,
+              parent_offer_id: null,
+              offer_type: 'daily',
+              amount: 67000,
+              currency: 'VND',
+              billing_basis: 'per_day',
+              duration_unit: 'day',
+              min_duration: 30,
+              max_duration: null,
+              min_commitment_value: null,
+              min_commitment_unit: null,
+              billing_increment_value: null,
+              billing_increment_unit: null,
+              supplier_label: null,
+              is_from: false,
+              sort_order: 2,
+            },
+          ];
+    }
+
+    function buildReport(entries: any[]) {
+      return {
+        schemaVersion: 1,
+        scope: {
+          branch: 'Barcelona',
+          catalogType: 'branch',
+          services: ['daily_rental'],
+          availabilityBasis: 'supplier_catalog_not_live_stock',
+        },
+        coverage: {
+          status: 'complete',
+          discoveryComplete: true,
+          limitations: [],
+          pages: [
+            {
+              url: RIDE_ON_SOURCE_URL,
+              role: 'catalog',
+              required: true,
+              status: 'processed',
+            },
+          ],
+        },
+        entries,
+      };
+    }
+
+    it('stages and applies replacement daily offers when originalData.offers accurately preserves legacy overlapping daily brackets across both reconciliation and legacy reportless paths', async () => {
+      seedOverlappingLegacyVndBike();
+
+      // 1. Reconciliation-report staging path with accurate overlapping originalData.offers
+      const stageRes = await handleStageProposal(
+        new NextRequest('http://localhost:3000/api/agent/change-proposals', {
+          method: 'POST',
+          headers: agentHeaders(),
+          body: JSON.stringify({
+            shopId: RIDE_ON_SHOP_ID,
+            sourceUrl: RIDE_ON_SOURCE_URL,
+            agentRunId: 'rv2-286-stage-apply-report',
+            items: [
+              {
+                clientItemId: 'upd-pcx-286',
+                entityType: 'motorcycle',
+                action: 'update',
+                entityId: EXISTING_PCX_ID,
+                brandName: 'Honda',
+                modelName: 'PCX 125',
+                originalData: {
+                  offers: LEGACY_OVERLAPPING_VND_OFFERS,
+                },
+                proposedData: {
+                  offers: VALID_REPLACEMENT_VND_OFFERS,
+                },
+              },
+            ],
+            reconciliationReport: buildReport([
+              {
+                entryKey: 'honda-pcx-125',
+                brand: 'Honda',
+                model: 'PCX 125',
+                year: 2024,
+                existingMotorcycleId: EXISTING_PCX_ID,
+                disposition: 'ready_change',
+                proposalItemRefs: ['upd-pcx-286'],
+                evidence: [
+                  {
+                    sourceUrl: RIDE_ON_SOURCE_URL,
+                    snippet: '120k (1-4d), 110k (5-10d), 100k (11+d) VND',
+                    kind: 'detail_page',
+                  },
+                ],
+              },
+            ]),
+          }),
+        })
+      );
+      expect(stageRes.status).toBe(201);
+      const { proposalId } = await stageRes.json();
+
+      // Stored original_data.offers preserves exact legacy bounds (1+, 7-30, 30+)
+      const stagedItem = dbState.change_proposal_items.find((i) => i.proposal_id === proposalId)!;
+      expect(stagedItem.original_data.offers).toHaveLength(3);
+      expect(
+        stagedItem.original_data.offers.map((o: any) => [o.minDuration, o.maxDuration, o.amount])
+      ).toEqual([
+        [1, null, 120000],
+        [7, 30, 100000],
+        [30, null, 67000],
+      ]);
+
+      // Apply succeeds, preserves motorcycle ID, replaces offers/tiers, and records decision audit
+      const applyRes = await handleApplyProposal(
+        new NextRequest(`http://localhost:3000/api/admin/change-proposals/${proposalId}/apply`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            approvedItemIds: [stagedItem.id],
+            expectedVersion: 1,
+          }),
+        }),
+        { params: Promise.resolve({ id: proposalId }) } as any
+      );
+      expect(applyRes.status).toBe(200);
+      const applyBody = await applyRes.json();
+      expect(applyBody.status).toBe('applied');
+
+      const updatedBike = dbState.motorcycle_rentals.find((b) => b.id === EXISTING_PCX_ID)!;
+      expect(updatedBike.id).toBe(EXISTING_PCX_ID);
+      expect(updatedBike.rental_rate_per_day).toBe(120000);
+      expect(updatedBike.rental_rate_currency).toBe('VND');
+      expect(
+        dbState.rental_offers!
+          .filter((o) => o.motorcycle_id === EXISTING_PCX_ID)
+          .map((o) => [o.min_duration, o.max_duration, o.amount, o.currency])
+      ).toEqual([
+        [1, 4, 120000, 'VND'],
+        [5, 10, 110000, 'VND'],
+        [11, null, 100000, 'VND'],
+      ]);
+      expect(
+        dbState.rental_rate_tiers
+          .filter((t) => t.motorcycle_id === EXISTING_PCX_ID)
+          .map((t) => [t.min_days, t.max_days, t.rate_per_day, t.currency])
+      ).toEqual([
+        [1, 4, 120000, 'VND'],
+        [5, 10, 110000, 'VND'],
+        [11, null, 100000, 'VND'],
+      ]);
+      expect(
+        dbState.proposal_decision_events.some(
+          (ev) => ev.proposal_id === proposalId && ev.decision === 'apply'
+        )
+      ).toBe(true);
+
+      // 2. Legacy reportless staging path also preserves accurate overlapping originalData.offers
+      seedOverlappingLegacyVndBike();
+      const legacyStageRes = await handleStageProposal(
+        new NextRequest('http://localhost:3000/api/agent/change-proposals', {
+          method: 'POST',
+          headers: agentHeaders(),
+          body: JSON.stringify({
+            shopId: RIDE_ON_SHOP_ID,
+            sourceUrl: RIDE_ON_SOURCE_URL,
+            agentRunId: 'rv2-286-stage-apply-legacy',
+            items: [
+              {
+                entityType: 'motorcycle',
+                action: 'update',
+                entityId: EXISTING_PCX_ID,
+                brandName: 'Honda',
+                modelName: 'PCX 125',
+                originalData: {
+                  offers: LEGACY_OVERLAPPING_VND_OFFERS,
+                },
+                proposedData: {
+                  offers: VALID_REPLACEMENT_VND_OFFERS,
+                },
+              },
+            ],
+          }),
+        })
+      );
+      expect(legacyStageRes.status).toBe(201);
+      const { proposalId: legacyPropId } = await legacyStageRes.json();
+      const legacyItem = dbState.change_proposal_items.find((i) => i.proposal_id === legacyPropId)!;
+
+      const legacyApplyRes = await handleApplyProposal(
+        new NextRequest(`http://localhost:3000/api/admin/change-proposals/${legacyPropId}/apply`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ approvedItemIds: [legacyItem.id] }),
+        }),
+        { params: Promise.resolve({ id: legacyPropId }) } as any
+      );
+      expect(legacyApplyRes.status).toBe(200);
+    });
+
+    it('captures live overlapping offers server-side when originalData.offers is null or omitted, and rejects with 400 instead of silently storing [] when live prices cannot be normalized', async () => {
+      seedOverlappingLegacyVndBike();
+
+      // 1. originalData.offers: null on an existing priced bike must NOT silently become []
+      const nullSnapRes = await handleStageProposal(
+        new NextRequest('http://localhost:3000/api/agent/change-proposals', {
+          method: 'POST',
+          headers: agentHeaders(),
+          body: JSON.stringify({
+            shopId: RIDE_ON_SHOP_ID,
+            sourceUrl: RIDE_ON_SOURCE_URL,
+            agentRunId: 'rv2-286-null-snapshot',
+            items: [
+              {
+                clientItemId: 'upd-pcx-null-orig',
+                entityType: 'motorcycle',
+                action: 'update',
+                entityId: EXISTING_PCX_ID,
+                brandName: 'Honda',
+                modelName: 'PCX 125',
+                originalData: { offers: null },
+                proposedData: { offers: VALID_REPLACEMENT_VND_OFFERS },
+              },
+            ],
+            reconciliationReport: buildReport([
+              {
+                entryKey: 'honda-pcx-125',
+                brand: 'Honda',
+                model: 'PCX 125',
+                existingMotorcycleId: EXISTING_PCX_ID,
+                disposition: 'ready_change',
+                proposalItemRefs: ['upd-pcx-null-orig'],
+                evidence: [{ sourceUrl: RIDE_ON_SOURCE_URL, snippet: 'PCX rates', kind: 'detail_page' }],
+              },
+            ]),
+          }),
+        })
+      );
+      expect(nullSnapRes.status).toBe(201);
+      const { proposalId: nullSnapPropId } = await nullSnapRes.json();
+      const nullSnapItem = dbState.change_proposal_items.find(
+        (i) => i.proposal_id === nullSnapPropId
+      )!;
+      expect(nullSnapItem.original_data.offers).toHaveLength(3);
+      expect(
+        nullSnapItem.original_data.offers.map((o: any) => [o.minDuration, o.maxDuration, o.amount])
+      ).toEqual([
+        [1, null, 120000],
+        [7, 30, 100000],
+        [30, null, 67000],
+      ]);
+
+      const nullSnapApplyRes = await handleApplyProposal(
+        new NextRequest(`http://localhost:3000/api/admin/change-proposals/${nullSnapPropId}/apply`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ approvedItemIds: [nullSnapItem.id], expectedVersion: 1 }),
+        }),
+        { params: Promise.resolve({ id: nullSnapPropId }) } as any
+      );
+      expect(nullSnapApplyRes.status).toBe(200);
+
+      // 2. Legacy overlapping tiers stored ONLY in rental_rate_tiers (no rental_offers rows) are captured accurately
+      seedOverlappingLegacyVndBike({ tiersOnly: true });
+      const tiersOnlyStageRes = await handleStageProposal(
+        new NextRequest('http://localhost:3000/api/agent/change-proposals', {
+          method: 'POST',
+          headers: agentHeaders(),
+          body: JSON.stringify({
+            shopId: RIDE_ON_SHOP_ID,
+            sourceUrl: RIDE_ON_SOURCE_URL,
+            agentRunId: 'rv2-286-tiers-only-capture',
+            items: [
+              {
+                clientItemId: 'upd-pcx-tiers-only',
+                entityType: 'motorcycle',
+                action: 'update',
+                entityId: EXISTING_PCX_ID,
+                brandName: 'Honda',
+                modelName: 'PCX 125',
+                proposedData: { offers: VALID_REPLACEMENT_VND_OFFERS },
+              },
+            ],
+            reconciliationReport: buildReport([
+              {
+                entryKey: 'honda-pcx-125',
+                brand: 'Honda',
+                model: 'PCX 125',
+                existingMotorcycleId: EXISTING_PCX_ID,
+                disposition: 'ready_change',
+                proposalItemRefs: ['upd-pcx-tiers-only'],
+                evidence: [{ sourceUrl: RIDE_ON_SOURCE_URL, snippet: 'PCX rates', kind: 'detail_page' }],
+              },
+            ]),
+          }),
+        })
+      );
+      expect(tiersOnlyStageRes.status).toBe(201);
+      const { proposalId: tiersPropId } = await tiersOnlyStageRes.json();
+      const tiersItem = dbState.change_proposal_items.find((i) => i.proposal_id === tiersPropId)!;
+      expect(
+        tiersItem.original_data.offers.map((o: any) => [o.minDuration, o.maxDuration, o.amount])
+      ).toEqual([
+        [1, null, 120000],
+        [7, 30, 100000],
+        [30, null, 67000],
+      ]);
+
+      // 3. Existing priced bike with un-normalizable scalar pricing (no currency, no offers/tiers) gives clear 400 staging error instead of silently setting original_data.offers = []
+      const pcx = dbState.motorcycle_rentals.find((b) => b.id === EXISTING_PCX_ID)!;
+      pcx.rental_rate_per_day = 120000;
+      pcx.rental_rate_currency = null;
+      dbState.rental_offers = [];
+      dbState.rental_rate_tiers = [];
+      const proposalsBefore = dbState.change_proposals.length;
+
+      const unnormalizableRes = await handleStageProposal(
+        new NextRequest('http://localhost:3000/api/agent/change-proposals', {
+          method: 'POST',
+          headers: agentHeaders(),
+          body: JSON.stringify({
+            shopId: RIDE_ON_SHOP_ID,
+            sourceUrl: RIDE_ON_SOURCE_URL,
+            agentRunId: 'rv2-286-unnormalizable-live',
+            items: [
+              {
+                clientItemId: 'upd-pcx-no-currency',
+                entityType: 'motorcycle',
+                action: 'update',
+                entityId: EXISTING_PCX_ID,
+                brandName: 'Honda',
+                modelName: 'PCX 125',
+                originalData: { offers: null },
+                proposedData: { offers: VALID_REPLACEMENT_VND_OFFERS },
+              },
+            ],
+            reconciliationReport: buildReport([
+              {
+                entryKey: 'honda-pcx-125',
+                brand: 'Honda',
+                model: 'PCX 125',
+                existingMotorcycleId: EXISTING_PCX_ID,
+                disposition: 'ready_change',
+                proposalItemRefs: ['upd-pcx-no-currency'],
+                evidence: [{ sourceUrl: RIDE_ON_SOURCE_URL, snippet: 'PCX rates', kind: 'detail_page' }],
+              },
+            ]),
+          }),
+        })
+      );
+      expect(unnormalizableRes.status).toBe(400);
+      expect(dbState.change_proposals).toHaveLength(proposalsBefore);
+    });
+
+    it('preserves strict stale guards on overlapping legacy offers when live bounds/amounts change or when originalData.offers bounds diverge', async () => {
+      seedOverlappingLegacyVndBike();
+
+      // 1. Stage with accurate overlapping snapshot, then mutate live 30+ rate before apply -> 409
+      const stageRes = await handleStageProposal(
+        new NextRequest('http://localhost:3000/api/agent/change-proposals', {
+          method: 'POST',
+          headers: agentHeaders(),
+          body: JSON.stringify({
+            shopId: RIDE_ON_SHOP_ID,
+            sourceUrl: RIDE_ON_SOURCE_URL,
+            agentRunId: 'rv2-286-stale-live-mutation',
+            items: [
+              {
+                clientItemId: 'upd-pcx-stale',
+                entityType: 'motorcycle',
+                action: 'update',
+                entityId: EXISTING_PCX_ID,
+                brandName: 'Honda',
+                modelName: 'PCX 125',
+                originalData: { offers: LEGACY_OVERLAPPING_VND_OFFERS },
+                proposedData: { offers: VALID_REPLACEMENT_VND_OFFERS },
+              },
+            ],
+            reconciliationReport: buildReport([
+              {
+                entryKey: 'honda-pcx-125',
+                brand: 'Honda',
+                model: 'PCX 125',
+                existingMotorcycleId: EXISTING_PCX_ID,
+                disposition: 'ready_change',
+                proposalItemRefs: ['upd-pcx-stale'],
+                evidence: [{ sourceUrl: RIDE_ON_SOURCE_URL, snippet: 'PCX rates', kind: 'detail_page' }],
+              },
+            ]),
+          }),
+        })
+      );
+      expect(stageRes.status).toBe(201);
+      const { proposalId } = await stageRes.json();
+      const itemId = dbState.change_proposal_items.find((i) => i.proposal_id === proposalId)!.id;
+
+      // Mutate live 7-30 max_duration from 30 -> 29
+      dbState.rental_offers!.find((o) => o.id === 'legacy-offer-7-30')!.max_duration = 29;
+      const staleRes = await handleApplyProposal(
+        new NextRequest(`http://localhost:3000/api/admin/change-proposals/${proposalId}/apply`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ approvedItemIds: [itemId], expectedVersion: 1 }),
+        }),
+        { params: Promise.resolve({ id: proposalId }) } as any
+      );
+      expect(staleRes.status).toBe(409);
+
+      // 2. Stage with altered historical bounds (1-6 instead of 1+) against untouched live overlapping offers -> 409 on apply
+      seedOverlappingLegacyVndBike();
+      const alteredBoundsStageRes = await handleStageProposal(
+        new NextRequest('http://localhost:3000/api/agent/change-proposals', {
+          method: 'POST',
+          headers: agentHeaders(),
+          body: JSON.stringify({
+            shopId: RIDE_ON_SHOP_ID,
+            sourceUrl: RIDE_ON_SOURCE_URL,
+            agentRunId: 'rv2-286-stale-altered-bounds',
+            items: [
+              {
+                clientItemId: 'upd-pcx-altered-bounds',
+                entityType: 'motorcycle',
+                action: 'update',
+                entityId: EXISTING_PCX_ID,
+                brandName: 'Honda',
+                modelName: 'PCX 125',
+                originalData: {
+                  offers: [
+                    { ...LEGACY_OVERLAPPING_VND_OFFERS[0], maxDuration: 6 },
+                    LEGACY_OVERLAPPING_VND_OFFERS[1],
+                    LEGACY_OVERLAPPING_VND_OFFERS[2],
+                  ],
+                },
+                proposedData: { offers: VALID_REPLACEMENT_VND_OFFERS },
+              },
+            ],
+            reconciliationReport: buildReport([
+              {
+                entryKey: 'honda-pcx-125',
+                brand: 'Honda',
+                model: 'PCX 125',
+                existingMotorcycleId: EXISTING_PCX_ID,
+                disposition: 'ready_change',
+                proposalItemRefs: ['upd-pcx-altered-bounds'],
+                evidence: [{ sourceUrl: RIDE_ON_SOURCE_URL, snippet: 'PCX rates', kind: 'detail_page' }],
+              },
+            ]),
+          }),
+        })
+      );
+      expect(alteredBoundsStageRes.status).toBe(201);
+      const { proposalId: alteredPropId } = await alteredBoundsStageRes.json();
+      const alteredItemId = dbState.change_proposal_items.find(
+        (i) => i.proposal_id === alteredPropId
+      )!.id;
+
+      const alteredApplyRes = await handleApplyProposal(
+        new NextRequest(`http://localhost:3000/api/admin/change-proposals/${alteredPropId}/apply`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ approvedItemIds: [alteredItemId], expectedVersion: 1 }),
+        }),
+        { params: Promise.resolve({ id: alteredPropId }) } as any
+      );
+      expect(alteredApplyRes.status).toBe(409);
+      // Live legacy offers remain untouched on rejected apply
+      expect(dbState.rental_offers!.filter((o) => o.motorcycle_id === EXISTING_PCX_ID)).toHaveLength(
+        3
+      );
+    });
+
+    it('still rejects invalid proposed overlapping replacements, invalid originalData.offers fields, and mixed add+update batches with zero partial writes', async () => {
+      seedOverlappingLegacyVndBike();
+      const initialProposals = dbState.change_proposals.length;
+      const initialItems = dbState.change_proposal_items.length;
+      const initialReports = dbState.reconciliation_reports.length;
+      const initialBikes = dbState.motorcycle_rentals.length;
+
+      // 1. Mixed add (valid) + update (invalid overlapping replacement proposedData.offers) -> 400 and ZERO partial writes
+      const mixedInvalidProposedRes = await handleStageProposal(
+        new NextRequest('http://localhost:3000/api/agent/change-proposals', {
+          method: 'POST',
+          headers: agentHeaders(),
+          body: JSON.stringify({
+            shopId: RIDE_ON_SHOP_ID,
+            sourceUrl: RIDE_ON_SOURCE_URL,
+            agentRunId: 'rv2-286-mixed-invalid-proposed',
+            items: [
+              {
+                clientItemId: 'add-valid-bike',
+                entityType: 'motorcycle',
+                action: 'add',
+                brandName: 'Honda',
+                modelName: 'ADV 350',
+                proposedData: {
+                  categoryId: ADVENTURE_CAT_ID,
+                  year: 2025,
+                  offers: VALID_REPLACEMENT_VND_OFFERS,
+                },
+              },
+              {
+                clientItemId: 'upd-invalid-overlap',
+                entityType: 'motorcycle',
+                action: 'update',
+                entityId: EXISTING_PCX_ID,
+                brandName: 'Honda',
+                modelName: 'PCX 125',
+                originalData: { offers: LEGACY_OVERLAPPING_VND_OFFERS },
+                proposedData: { offers: LEGACY_OVERLAPPING_VND_OFFERS },
+              },
+            ],
+            reconciliationReport: buildReport([
+              {
+                entryKey: 'honda-adv-350',
+                brand: 'Honda',
+                model: 'ADV 350',
+                existingMotorcycleId: null,
+                disposition: 'ready_change',
+                proposalItemRefs: ['add-valid-bike'],
+                evidence: [{ sourceUrl: RIDE_ON_SOURCE_URL, snippet: 'ADV 350', kind: 'detail_page' }],
+              },
+              {
+                entryKey: 'honda-pcx-125',
+                brand: 'Honda',
+                model: 'PCX 125',
+                existingMotorcycleId: EXISTING_PCX_ID,
+                disposition: 'ready_change',
+                proposalItemRefs: ['upd-invalid-overlap'],
+                evidence: [{ sourceUrl: RIDE_ON_SOURCE_URL, snippet: 'PCX', kind: 'detail_page' }],
+              },
+            ]),
+          }),
+        })
+      );
+      expect(mixedInvalidProposedRes.status).toBe(400);
+
+      // 2. Non-overlap validations on originalData.offers remain strictly enforced (negative amount, standalone extension, exact duplicate)
+      const invalidOriginalCases = [
+        [
+          {
+            ...LEGACY_OVERLAPPING_VND_OFFERS[0],
+            amount: -120000,
+          },
+        ],
+        [
+          {
+            offerType: 'extension',
+            amount: 50000,
+            currency: 'VND',
+            billingBasis: 'per_day',
+            durationUnit: 'day',
+            minDuration: 1,
+          },
+        ],
+        [LEGACY_OVERLAPPING_VND_OFFERS[0], { ...LEGACY_OVERLAPPING_VND_OFFERS[0] }],
+      ];
+
+      for (let i = 0; i < invalidOriginalCases.length; i++) {
+        const badOrigRes = await handleStageProposal(
+          new NextRequest('http://localhost:3000/api/agent/change-proposals', {
+            method: 'POST',
+            headers: agentHeaders(),
+            body: JSON.stringify({
+              shopId: RIDE_ON_SHOP_ID,
+              sourceUrl: RIDE_ON_SOURCE_URL,
+              agentRunId: `rv2-286-bad-orig-${i}`,
+              items: [
+                {
+                  clientItemId: 'add-valid-bike',
+                  entityType: 'motorcycle',
+                  action: 'add',
+                  brandName: 'Honda',
+                  modelName: 'ADV 350',
+                  proposedData: {
+                    categoryId: ADVENTURE_CAT_ID,
+                    year: 2025,
+                    offers: VALID_REPLACEMENT_VND_OFFERS,
+                  },
+                },
+                {
+                  clientItemId: 'upd-bad-orig',
+                  entityType: 'motorcycle',
+                  action: 'update',
+                  entityId: EXISTING_PCX_ID,
+                  brandName: 'Honda',
+                  modelName: 'PCX 125',
+                  originalData: { offers: invalidOriginalCases[i] },
+                  proposedData: { offers: VALID_REPLACEMENT_VND_OFFERS },
+                },
+              ],
+              reconciliationReport: buildReport([
+                {
+                  entryKey: 'honda-adv-350',
+                  brand: 'Honda',
+                  model: 'ADV 350',
+                  existingMotorcycleId: null,
+                  disposition: 'ready_change',
+                  proposalItemRefs: ['add-valid-bike'],
+                  evidence: [{ sourceUrl: RIDE_ON_SOURCE_URL, snippet: 'ADV 350', kind: 'detail_page' }],
+                },
+                {
+                  entryKey: 'honda-pcx-125',
+                  brand: 'Honda',
+                  model: 'PCX 125',
+                  existingMotorcycleId: EXISTING_PCX_ID,
+                  disposition: 'ready_change',
+                  proposalItemRefs: ['upd-bad-orig'],
+                  evidence: [{ sourceUrl: RIDE_ON_SOURCE_URL, snippet: 'PCX', kind: 'detail_page' }],
+                },
+              ]),
+            }),
+          })
+        );
+        expect(badOrigRes.status).toBe(400);
+      }
+
+      // Confirm zero partial writes across all rejected staging calls
+      expect(dbState.change_proposals).toHaveLength(initialProposals);
+      expect(dbState.change_proposal_items).toHaveLength(initialItems);
+      expect(dbState.reconciliation_reports).toHaveLength(initialReports);
+      expect(dbState.motorcycle_rentals).toHaveLength(initialBikes);
+    });
+
+    it('keeps metadata-only and price-on-request updates functional on bikes holding legacy overlapping offers', async () => {
+      seedOverlappingLegacyVndBike();
+
+      // 1. Metadata-only update with originalData.offers: null does not inject offers: [] and preserves live overlapping offers
+      const metaStageRes = await handleStageProposal(
+        new NextRequest('http://localhost:3000/api/agent/change-proposals', {
+          method: 'POST',
+          headers: agentHeaders(),
+          body: JSON.stringify({
+            shopId: RIDE_ON_SHOP_ID,
+            sourceUrl: RIDE_ON_SOURCE_URL,
+            agentRunId: 'rv2-286-meta-only',
+            items: [
+              {
+                clientItemId: 'upd-pcx-year',
+                entityType: 'motorcycle',
+                action: 'update',
+                entityId: EXISTING_PCX_ID,
+                brandName: 'Honda',
+                modelName: 'PCX 125',
+                originalData: { year: 2024, offers: null },
+                proposedData: { year: 2025 },
+              },
+            ],
+            reconciliationReport: buildReport([
+              {
+                entryKey: 'honda-pcx-125',
+                brand: 'Honda',
+                model: 'PCX 125',
+                year: 2025,
+                existingMotorcycleId: EXISTING_PCX_ID,
+                disposition: 'ready_change',
+                proposalItemRefs: ['upd-pcx-year'],
+                evidence: [{ sourceUrl: RIDE_ON_SOURCE_URL, snippet: '2025 PCX 125', kind: 'detail_page' }],
+              },
+            ]),
+          }),
+        })
+      );
+      expect(metaStageRes.status).toBe(201);
+      const { proposalId: metaPropId } = await metaStageRes.json();
+      const metaItem = dbState.change_proposal_items.find((i) => i.proposal_id === metaPropId)!;
+      expect(metaItem.original_data.offers).toBeUndefined();
+
+      const metaApplyRes = await handleApplyProposal(
+        new NextRequest(`http://localhost:3000/api/admin/change-proposals/${metaPropId}/apply`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ approvedItemIds: [metaItem.id], expectedVersion: 1 }),
+        }),
+        { params: Promise.resolve({ id: metaPropId }) } as any
+      );
+      expect(metaApplyRes.status).toBe(200);
+      expect(dbState.motorcycle_rentals.find((b) => b.id === EXISTING_PCX_ID)!.year).toBe(2025);
+      expect(dbState.rental_offers!.filter((o) => o.motorcycle_id === EXISTING_PCX_ID)).toHaveLength(
+        3
+      );
+
+      // 2. Price-on-request update with missing (null) originalData.offers captures overlapping live offers and clears pricing cleanly
+      const porStageRes = await handleStageProposal(
+        new NextRequest('http://localhost:3000/api/agent/change-proposals', {
+          method: 'POST',
+          headers: agentHeaders(),
+          body: JSON.stringify({
+            shopId: RIDE_ON_SHOP_ID,
+            sourceUrl: RIDE_ON_SOURCE_URL,
+            agentRunId: 'rv2-286-por-clear',
+            items: [
+              {
+                clientItemId: 'upd-pcx-por',
+                entityType: 'motorcycle',
+                action: 'update',
+                entityId: EXISTING_PCX_ID,
+                brandName: 'Honda',
+                modelName: 'PCX 125',
+                originalData: { offers: null },
+                proposedData: {
+                  pricingMode: 'price_on_request',
+                  priceOnRequest: {
+                    basis: 'quote_invitation',
+                    quotePrompt: 'Contact us for PCX 125 rental rates',
+                  },
+                },
+              },
+            ],
+            reconciliationReport: buildReport([
+              {
+                entryKey: 'honda-pcx-125',
+                brand: 'Honda',
+                model: 'PCX 125',
+                year: 2025,
+                existingMotorcycleId: EXISTING_PCX_ID,
+                disposition: 'ready_change',
+                proposalItemRefs: ['upd-pcx-por'],
+                evidence: [
+                  {
+                    sourceUrl: RIDE_ON_SOURCE_URL,
+                    snippet: 'PCX 125 — Contact us for rental rates',
+                    kind: 'quote_invitation',
+                  },
+                ],
+              },
+            ]),
+          }),
+        })
+      );
+      expect(porStageRes.status).toBe(201);
+      const { proposalId: porPropId } = await porStageRes.json();
+      const porItem = dbState.change_proposal_items.find((i) => i.proposal_id === porPropId)!;
+      expect(porItem.original_data.offers).toHaveLength(3);
+
+      const porApplyRes = await handleApplyProposal(
+        new NextRequest(`http://localhost:3000/api/admin/change-proposals/${porPropId}/apply`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ approvedItemIds: [porItem.id], expectedVersion: 1 }),
+        }),
+        { params: Promise.resolve({ id: porPropId }) } as any
+      );
+      expect(porApplyRes.status).toBe(200);
+      expect(dbState.rental_offers!.filter((o) => o.motorcycle_id === EXISTING_PCX_ID)).toHaveLength(
+        0
+      );
+      const clearedPcx = dbState.motorcycle_rentals.find((b) => b.id === EXISTING_PCX_ID)!;
+      expect(clearedPcx.rental_rate_per_day).toBeNull();
+      expect(clearedPcx.rental_rate_currency).toBeNull();
+    });
+  });
 });
