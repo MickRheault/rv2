@@ -493,6 +493,7 @@ Standalone offers in `proposedData.offers[]` (and returned on `GET /api/agent/ta
   - Calendar-restricted offers are excluded from legacy `rates[]` / `rental_rate_tiers` projections and duration-only price filters (`durationDays`, `minPrice`/`maxPrice`).
   - Legacy `rates[]`-only proposal updates targeting a motorcycle that holds any calendar-restricted offer return **`409 Conflict`** at staging and apply time.
   - Stale-state concurrency digests (`originalData.offers` vs live `rental_offers`) include both `calendarEligibility` and `overlapPolicy`; concurrent edits to either field trigger `409 Conflict` on apply.
+  - `originalData.offers` records the prior state, not a new tariff. Preserve stored overlapping daily bands exactly (for example 1+, 7–30 and 30+ days). For offer replacements, omitting this field lets staging capture the live offers. Do not send an empty array to mean “capture”. Approval compares the snapshot with the live prices and rejects a mismatch. `proposedData.offers` must still pass all current pricing rules.
 
 ### 8.2 Private Evidence Provenance (`evidence[].provenance`)
 

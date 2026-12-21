@@ -655,6 +655,7 @@ export function hydrateBaselineOffersAndRates(
     rentalRateTiers: sortedTiers,
     rentalRatePerDay: liveBike?.rental_rate_per_day,
     rentalRateCurrency: liveBike?.rental_rate_currency,
+    allowOverlappingDailyBrackets: true,
   });
   const hasCanonicalOffers =
     Array.isArray(liveBike?.rental_offers) && liveBike.rental_offers.length > 0;
@@ -928,6 +929,32 @@ export function validateAndNormalizeProposalMotorcyclePricing(
   };
 }
 
+export function normalizeProposalOriginalOffersSnapshot(
+  rawOffers: unknown,
+  options: {
+    fieldPath?: string;
+    validationErrorCtor?: new (msg: string) => Error;
+  } = {}
+): NormalizedRentalOffer[] {
+  try {
+    return stripIdsFromNormalizedOffers(
+      validateAndNormalizeRentalOffers(rawOffers, {
+        requireNonEmpty: false,
+        fieldPath: options.fieldPath ?? 'originalData.offers',
+        allowOverlappingDailyBrackets: true,
+      })
+    );
+  } catch (err: any) {
+    if (
+      options.validationErrorCtor &&
+      (err instanceof RentalOfferValidationError || err?.name === 'RentalOfferValidationError')
+    ) {
+      throw new options.validationErrorCtor(err.message);
+    }
+    throw err;
+  }
+}
+
 export function normalizeOptionalProposalOriginalOffers(
   originalData: Record<string, any> | null,
   options: {
@@ -940,23 +967,14 @@ export function normalizeOptionalProposalOriginalOffers(
     return originalData;
   }
   if (originalData.offers === null) {
-    return { ...originalData, offers: [] };
+    const { offers: _omittedOffers, ...rest } = originalData;
+    return rest;
   }
-  const Err = options.validationErrorCtor;
-  try {
-    const normalizedOffers = stripIdsFromNormalizedOffers(
-      validateAndNormalizeRentalOffers(originalData.offers, {
-        requireNonEmpty: false,
-        fieldPath: `Item ${options.itemLabel} (originalData.offers)`,
-      })
-    );
-    return { ...originalData, offers: normalizedOffers };
-  } catch (err: any) {
-    if (err instanceof RentalOfferValidationError || err?.name === 'RentalOfferValidationError') {
-      throw new Err(err.message);
-    }
-    throw err;
-  }
+  const normalizedOffers = normalizeProposalOriginalOffersSnapshot(originalData.offers, {
+    fieldPath: `Item ${options.itemLabel} (originalData.offers)`,
+    validationErrorCtor: options.validationErrorCtor,
+  });
+  return { ...originalData, offers: normalizedOffers };
 }
 
 /**
