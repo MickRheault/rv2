@@ -38,6 +38,50 @@ The platform implements an official Model Context Protocol server at `/api/mcp` 
 | **Fleet Operations** | `create_motorcycle`, `update_motorcycle`, `delete_motorcycle`, `create_shop`, `update_shop`, `delete_shop` | Programmatic fleet catalog management for verified shop managers and automated agents (admin key required). |
 | **Reference Catalog (Admin Only)** | `create_brand`, `create_category` | Selective admin-only reference data creation backed by `POST /api/v1/brands` and `POST /api/v1/categories` (strict input validation, case/whitespace-insensitive duplicate detection, cache invalidation). Creation only (no brand/category update/delete tools and no generic REST proxy); never publishes inventory or bypasses Change Proposal review. |
 | **Pricing & Policies** | `set_motorcycle_offers`, `set_motorcycle_rate_tiers`, `set_motorcycle_conditions`, `set_shop_inclusions`, `set_shop_conditions` | Flexible rental offers (daily, package, hourly, monthly + extensions), duration-based pricing tiers, mileage limits, and rental contract condition configuration (admin key required). |
+| **Change Proposal Approvals (Admin Only)** | `apply_change_proposal`, `apply_change_proposals_batch` | Explicitly apply reviewed Change Proposals via `ChangeProposalService.apply` (`MCP_KEY_ADMIN` required). Requires explicit `proposalId`, `expectedVersion`, and the exact complete `approvedItemIds` list; requires `status: 'pending'`, `application_status: 'pending'`, and all actionable items pending; rejects failed/partial proposals, any current `disposition: 'unresolved'` report entries across all paginated pages (ignoring historic shop flags), and replays. Verifies persisted state after apply, purges public cache, and returns per-proposal counts, skips, and errors. |
+
+#### Change Proposal Apply Examples (Admin MCP)
+
+Single reviewed proposal (`apply_change_proposal`):
+
+```json
+{
+  "proposalId": "11111111-1111-4111-8111-111111111111",
+  "expectedVersion": 2,
+  "approvedItemIds": [
+    "10000000-0000-4000-8000-000000000001",
+    "10000000-0000-4000-8000-000000000002"
+  ]
+}
+```
+
+Batch of reviewed proposals (`apply_change_proposals_batch`):
+
+```json
+{
+  "proposals": [
+    {
+      "proposalId": "11111111-1111-4111-8111-111111111111",
+      "expectedVersion": 1,
+      "approvedItemIds": [
+        "10000000-0000-4000-8000-000000000001",
+        "10000000-0000-4000-8000-000000000002"
+      ]
+    },
+    {
+      "proposalId": "22222222-2222-4222-8222-222222222222",
+      "expectedVersion": 3,
+      "approvedItemIds": [
+        "10000000-0000-4000-8000-000000000003"
+      ]
+    }
+  ]
+}
+```
+
+Send at most 15 proposals per request. Each applies independently. Omit shops you have not approved. Partial supplier coverage is distinct from partial application: the latter blocks approval. Only current unresolved report entries count, not historical flags. A missing or unreadable report blocks approval.
+
+Inspect `results` for each `outcome` (`applied`, `skipped`, `error`), counts and reasons. Only `verified: true` confirms success. On timeout or verification failure, read back proposal and item states before any retry. The server never retries automatically. MCP decisions record the admin channel in audit notes; a shared key does not identify a human user.
 
 #### Connecting an AI Agent
 

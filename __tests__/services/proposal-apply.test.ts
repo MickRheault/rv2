@@ -73,6 +73,28 @@ describe('Change Proposal Application & Geodata Protection', () => {
       fromCalls = {};
     });
 
+    it.each(['failed', 'missing-item', 'mixed', 'lost-claim'])('blocks reviewed MCP apply on %s', async scenario => {
+      const proposal = {
+        id: 'p', version: 1, status: 'pending',
+        application_status: scenario === 'failed' ? 'failed' : 'pending',
+      };
+      const item = { id: 'i', entity_type: 'rental_shop', action: 'update',
+        proposed_data: { phone: '123' }, status: scenario === 'mixed' ? 'applied' : 'pending' };
+      const claim = { eq: jest.fn().mockReturnThis(), select: jest.fn().mockResolvedValue({ data: [] }) };
+      const update = jest.fn().mockReturnValue(claim);
+      const from = jest.fn((table: string) => {
+        if (table === 'change_proposals') return { update, select: () => ({ eq: () => ({ single: async () => ({ data: proposal }) }) }) };
+        if (table === 'change_proposal_items') return { select: () => ({ eq: async () => ({ data: [item] }) }) };
+        throw new Error('Unexpected access: ' + table);
+      });
+      (getSupabaseAdmin as jest.Mock).mockReturnValue({ from });
+      await expect(ChangeProposalService.apply('p', scenario === 'missing-item' ? ['other'] : ['i'], {
+        expectedVersion: 1, requirePendingApplication: true,
+      })).rejects.toThrow(ProposalVersionConflictError);
+      if (scenario === 'lost-claim') expect(claim.eq).toHaveBeenCalledWith('application_status', 'pending');
+      else expect(update).not.toHaveBeenCalled();
+    });
+
     it('ignores unchanged items from database mutations and preserves applied status', async () => {
       const proposalData = {
         id: 'prop-1',
