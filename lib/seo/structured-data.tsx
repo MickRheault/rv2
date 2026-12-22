@@ -265,7 +265,6 @@ export function generateLocationShopListingSchema(params: {
     full_address?: string | null;
     phone?: string | null;
     website?: string | null;
-    rating?: number | null;
     cities?: {
       name: string;
       provinces?: {
@@ -319,10 +318,6 @@ export function generateLocationShopListingSchema(params: {
               addressRegion: shop.cities?.provinces?.name,
               addressCountry: shop.cities?.provinces?.countries?.name,
             },
-            aggregateRating: shop.rating ? {
-              '@type': 'AggregateRating',
-              ratingValue: shop.rating,
-            } : undefined,
             serviceType: 'Motorcycle Rental',
             areaServed: {
               '@type': locationType === 'city' ? 'City' : 'Country',

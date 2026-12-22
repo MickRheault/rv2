@@ -26,7 +26,6 @@ describe('Structured data, shop FAQ, loading fallback, and llms.txt (#277)', () 
           provider_name: 'Bangkok Bikes',
           slug: 'bangkok-bikes',
           full_address: '123 Sukhumvit Rd',
-          rating: 4.8,
           cities: {
             name: 'Bangkok',
             provinces: {
@@ -45,6 +44,39 @@ describe('Structured data, shop FAQ, loading fallback, and llms.txt (#277)', () 
     expect(schema.mainEntity.itemListElement[0].item.url).toBe(
       `${origin}/shop/thailand/bangkok/bangkok-bikes`
     );
+  });
+
+  it('omits aggregateRating from LocalBusiness items even when a shop has a rating (#288)', () => {
+    const shopsWithRatings = [
+      {
+        id: 'shop-1',
+        provider_name: 'Top Rated Bikes',
+        slug: 'top-rated-bikes',
+        full_address: '456 Nimman Rd',
+        rating: 5,
+        cities: {
+          name: 'Chiang Mai',
+          provinces: {
+            name: 'Chiang Mai',
+            countries: { name: 'Thailand', code: 'TH' },
+          },
+        },
+      },
+    ];
+
+    const schema = generateLocationShopListingSchema({
+      location: 'Chiang Mai, Thailand',
+      locationType: 'city',
+      url: '/thailand/chiang-mai',
+      shops: shopsWithRatings,
+    });
+
+    expect(JSON.stringify(schema)).not.toContain('aggregateRating');
+    expect(schema.mainEntity.itemListElement).toHaveLength(1);
+    for (const listItem of schema.mainEntity.itemListElement) {
+      expect(listItem.item['@type']).toBe('LocalBusiness');
+      expect('aggregateRating' in listItem.item).toBe(false);
+    }
   });
 
   it('emits standalone BreadcrumbList with SITE_CONFIG.url origin and clean root URL', () => {
