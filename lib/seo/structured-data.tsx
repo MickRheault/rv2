@@ -417,6 +417,12 @@ export function generateVehicleSchema(
       '@type': 'Organization',
       name: brand,
     } : undefined,
+    ...(brand ? {
+      brand: {
+        '@type': 'Brand',
+        name: brand,
+      },
+    } : {}),
     model,
     vehicleModelDate: formattedYear || undefined,
     vehicleConfiguration: category,
@@ -702,7 +708,7 @@ export function generateEnhancedMotorcycleSchema(
   
   return {
     ...baseVehicleSchema,
-    '@type': ['Vehicle', 'Product'],
+    '@type': 'Vehicle',
     // Only include offers object if pricing is available
     ...(hasValidPricing ? {
       offers: {

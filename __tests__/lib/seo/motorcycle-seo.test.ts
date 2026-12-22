@@ -353,4 +353,63 @@ describe('Motorcycle SEO & JSON-LD Model Year Range (#137)', () => {
       referenceQuantity: { '@type': 'QuantitativeValue', value: 1, unitCode: 'DAY' },
     });
   });
+
+  it('emits Vehicle-only @type on generateEnhancedMotorcycleSchema and includes Brand in generateVehicleSchema when supplied (#283)', () => {
+    const vehicleWithBrand = generateVehicleSchema({
+      id: 'bike-brand-1',
+      brand: 'Honda',
+      model: 'CB500X',
+      year: 2024,
+    });
+
+    expect(vehicleWithBrand['@type']).toBe('Vehicle');
+    expect(vehicleWithBrand.brand).toEqual({
+      '@type': 'Brand',
+      name: 'Honda',
+    });
+    expect(vehicleWithBrand.manufacturer).toEqual({
+      '@type': 'Organization',
+      name: 'Honda',
+    });
+
+    const vehicleWithoutBrand = generateVehicleSchema({
+      id: 'bike-brand-2',
+      model: 'CB500X',
+      year: 2024,
+    });
+
+    expect(vehicleWithoutBrand.brand).toBeUndefined();
+    expect('brand' in vehicleWithoutBrand).toBe(false);
+
+    const vehicleWithEmptyBrand = generateVehicleSchema({
+      id: 'bike-brand-3',
+      brand: '',
+      model: 'CB500X',
+      year: 2024,
+    });
+
+    expect(vehicleWithEmptyBrand.brand).toBeUndefined();
+    expect('brand' in vehicleWithEmptyBrand).toBe(false);
+
+    const enhanced = generateEnhancedMotorcycleSchema({
+      id: 'bike-brand-1',
+      brand: 'Honda',
+      model: 'CB500X',
+      year: 2024,
+      rentalRates: [{ minDays: 1, ratePerDay: 25, currency: 'USD' }],
+    });
+
+    expect(enhanced['@type']).toBe('Vehicle');
+    expect(Array.isArray(enhanced['@type'])).toBe(false);
+    expect(enhanced['@type']).not.toContain('Product');
+    expect(enhanced.brand).toEqual({
+      '@type': 'Brand',
+      name: 'Honda',
+    });
+    expect(enhanced.manufacturer).toEqual({
+      '@type': 'Organization',
+      name: 'Honda',
+    });
+    expect((enhanced as any).offers?.priceSpecification).toHaveLength(1);
+  });
 });
