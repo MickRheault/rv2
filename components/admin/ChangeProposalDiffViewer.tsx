@@ -3784,14 +3784,25 @@ export function ChangeProposalDiffViewer({
                   )
                 : origInc.filter((x) => !incRemoved.includes(x));
 
+              const condToDisplayString = (c: any): string => {
+                if (typeof c === 'string') return c.trim();
+                const name = resolveConditionName(c);
+                const notes = resolveConditionNotes(c);
+                return notes ? `${name}: ${notes}` : name;
+              };
+              const normalizeCondList = (list: any[] | undefined): string[] =>
+                Array.isArray(list)
+                  ? list.map(condToDisplayString).filter((v) => v.length > 0)
+                  : [];
+
               const origCond: string[] = Array.isArray(orig.conditions)
-                ? orig.conditions
+                ? normalizeCondList(orig.conditions)
                 : Array.isArray(base.conditions) &&
                   (allowBaseForMutated || !Array.isArray(prop.conditions))
-                ? base.conditions
+                ? normalizeCondList(base.conditions)
                 : [];
               const propCond: string[] | undefined = Array.isArray(prop.conditions)
-                ? prop.conditions
+                ? normalizeCondList(prop.conditions)
                 : undefined;
               const conditionsDiff =
                 summary.conditions ||

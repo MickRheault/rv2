@@ -739,6 +739,40 @@ describe('ChangeProposalDiffViewer', () => {
     expect(unchangedCond.parentElement?.className).toContain('bg-emerald-100');
   });
 
+  it('renders shop policy updates whose proposed conditions are typed condition objects instead of crashing', () => {
+    const shopConditionItems: DiffViewerItem[] = [
+      {
+        id: 'item-shop-conditions',
+        proposal_id: 'prop-1',
+        entity_type: 'rental_shop',
+        action: 'update',
+        entity_id: 'shop-1',
+        brand_name: 'Shop Profile',
+        model_name: 'General Information & Policies',
+        original_data: {
+          conditions: ['Cash or PayPal'],
+        },
+        proposed_data: {
+          conditions: [
+            {
+              condition_type_id: 'c6d1692c-2168-4433-b259-163543a0ba1a',
+              name: 'Payment Methods',
+              notes: 'Cash or bank transfer',
+            },
+          ],
+        },
+        diff_summary: {
+          'Payment Methods': { old: 'Cash or PayPal', new: 'Cash or bank transfer' },
+        },
+        status: 'pending',
+      },
+    ] as DiffViewerItem[];
+
+    render(<ChangeProposalDiffViewer proposal={mockProposal} items={shopConditionItems} />);
+
+    expect(screen.getByText(/Payment Methods/)).toBeInTheDocument();
+  });
+
   it('renders read-only extraction hints in the proposal summary card when present', () => {
     render(
       <ChangeProposalDiffViewer
