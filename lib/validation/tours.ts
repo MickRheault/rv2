@@ -253,6 +253,9 @@ export const tourSaveSchema = tourPayloadBaseSchema.superRefine(validateTourCros
 export type TourSaveInput = z.infer<typeof tourSaveSchema>;
 
 export const tourPatchSchema = tourPayloadBaseSchema
+  .extend({
+    expected_updated_at: z.string().datetime().optional(),
+  })
   .partial()
   .superRefine((data, ctx) => {
     if (data.group_min != null && data.group_max != null && data.group_max < data.group_min) {

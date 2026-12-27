@@ -53,12 +53,28 @@ function buildMockSupabase(options: {
   shopStatus?: string;
   tourStatus?: string;
   tourDurationDays?: number | null;
-  recentLeads?: any[];
+  bookingMode?: string;
+  bookingUrl?: string | null;
+  rpcResult?: { data: any; error: any };
+  statusUpdateError?: { message: string } | null;
 } = {}) {
-  const insertedLeads: any[] = [];
+  const submittedLeads: any[] = [];
   const leadUpdates: Array<{ payload: any; id: string }> = [];
 
   const mock = {
+    rpc: jest.fn((fn: string, args: any) => {
+      if (fn !== 'submit_tour_lead') {
+        throw new Error(`Unexpected RPC: ${fn}`);
+      }
+      submittedLeads.push(args.p_lead);
+      if (options.rpcResult) {
+        return Promise.resolve(options.rpcResult);
+      }
+      return Promise.resolve({
+        data: { inserted: true, duplicate: false, id: LEAD_ID },
+        error: null,
+      });
+    }),
     from: jest.fn((table: string) => {
       if (table === 'rental_shops') {
         return {
@@ -68,6 +84,8 @@ function buildMockSupabase(options: {
                 data: {
                   id: SHOP_ID,
                   provider_name: 'Chiang Mai Bikes',
+                  phone: '+66 81 234 5678',
+                  website: 'https://chiangmaibikes.com',
                   business_status_id: 1,
                   business_statuses: {
                     id: 1,
@@ -96,7 +114,8 @@ function buildMockSupabase(options: {
                       options.tourDurationDays === undefined ? 5 : options.tourDurationDays,
                     duration_hours: null,
                     price_note: null,
-                    booking_mode: 'request_form',
+                    booking_mode: options.bookingMode ?? 'request_form',
+                    booking_url: options.bookingUrl ?? null,
                     tour_prices: [{ amount: 1480, currency: 'USD' }],
                   },
                   error: null,
@@ -109,31 +128,10 @@ function buildMockSupabase(options: {
 
       if (table === 'tour_leads') {
         return {
-          select: jest.fn().mockReturnValue({
-            eq: jest.fn().mockReturnValue({
-              eq: jest.fn().mockReturnValue({
-                gte: jest.fn().mockResolvedValue({
-                  data: options.recentLeads ?? [],
-                  error: null,
-                }),
-              }),
-            }),
-          }),
-          insert: jest.fn((row: any) => {
-            insertedLeads.push(row);
-            return {
-              select: jest.fn().mockReturnValue({
-                single: jest.fn().mockResolvedValue({
-                  data: { id: LEAD_ID },
-                  error: null,
-                }),
-              }),
-            };
-          }),
           update: jest.fn((payload: any) => ({
             eq: jest.fn((_col: string, id: string) => {
               leadUpdates.push({ payload, id });
-              return Promise.resolve({ error: null });
+              return Promise.resolve({ error: options.statusUpdateError ?? null });
             }),
           })),
         };
@@ -143,28 +141,33 @@ function buildMockSupabase(options: {
     }),
   };
 
-  return { mock, insertedLeads, leadUpdates };
+  return { mock, submittedLeads, leadUpdates };
 }
 
 describe('POST /api/tours/leads', () => {
   const originalWebhook = process.env.DISCORD_TOUR_LEADS_WEBHOOK_URL;
   const originalSecret = process.env.TOUR_LEAD_IP_HASH_SECRET;
+  const originalNodeEnv = process.env.NODE_ENV;
+  const originalServiceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
   beforeEach(() => {
     jest.clearAllMocks();
     resetRateLimits();
     process.env.DISCORD_TOUR_LEADS_WEBHOOK_URL = 'https://discord.example.com/api/webhooks/test';
     process.env.TOUR_LEAD_IP_HASH_SECRET = 'test-hmac-secret';
+    (process.env as Record<string, string | undefined>).NODE_ENV = 'test';
     (global.fetch as jest.Mock) = jest.fn().mockResolvedValue({ ok: true, status: 204 });
   });
 
   afterAll(() => {
     process.env.DISCORD_TOUR_LEADS_WEBHOOK_URL = originalWebhook;
     process.env.TOUR_LEAD_IP_HASH_SECRET = originalSecret;
+    (process.env as Record<string, string | undefined>).NODE_ENV = originalNodeEnv;
+    process.env.SUPABASE_SERVICE_ROLE_KEY = originalServiceRoleKey;
   });
 
-  it('inserts tour_leads with hashed IP (no raw IP), sends Discord embed, and returns 201', async () => {
-    const { mock, insertedLeads, leadUpdates } = buildMockSupabase();
+  it('inserts tour_leads via atomic RPC with hashed IP (no raw IP), sends Discord embed, and returns 201', async () => {
+    const { mock, submittedLeads, leadUpdates } = buildMockSupabase();
     (getSupabaseAdmin as jest.Mock).mockReturnValue(mock);
 
     const res = await POST(makeRequest(makeValidPayload(), '198.51.100.77'));
@@ -174,10 +177,10 @@ describe('POST /api/tours/leads', () => {
     expect(body).toEqual({ accepted: true, id: LEAD_ID });
     expect(res.headers.get('Cache-Control')).toContain('no-store');
 
-    expect(insertedLeads).toHaveLength(1);
-    expect(insertedLeads[0].tour_name_snapshot).toBe('Mae Hong Son Loop');
-    expect(insertedLeads[0].ip_hash).toMatch(/^[a-f0-9]{64}$/);
-    expect(insertedLeads[0].ip_hash).not.toContain('198.51.100.77');
+    expect(submittedLeads).toHaveLength(1);
+    expect(submittedLeads[0].tour_name_snapshot).toBe('Mae Hong Son Loop');
+    expect(submittedLeads[0].ip_hash).toMatch(/^[a-f0-9]{64}$/);
+    expect(submittedLeads[0].ip_hash).not.toContain('198.51.100.77');
 
     expect(global.fetch).toHaveBeenCalledTimes(1);
     const [webhookUrl, fetchOpts] = (global.fetch as jest.Mock).mock.calls[0];
@@ -204,8 +207,25 @@ describe('POST /api/tours/leads', () => {
     });
   });
 
+  it('logs notification_status update { error } for diagnosability without failing the 201 response', async () => {
+    const errSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const { mock } = buildMockSupabase({
+      statusUpdateError: { message: 'update failed' },
+    });
+    (getSupabaseAdmin as jest.Mock).mockReturnValue(mock);
+
+    const res = await POST(makeRequest(makeValidPayload()));
+    expect(res.status).toBe(201);
+    expect(errSpy).toHaveBeenCalledWith(
+      'Failed to update tour lead notification_status:',
+      LEAD_ID,
+      { message: 'update failed' }
+    );
+    errSpy.mockRestore();
+  });
+
   it('silently accepts honeypot submissions with 201 and performs zero DB writes or Discord calls', async () => {
-    const { mock, insertedLeads } = buildMockSupabase();
+    const { mock, submittedLeads } = buildMockSupabase();
     (getSupabaseAdmin as jest.Mock).mockReturnValue(mock);
 
     const res = await POST(
@@ -215,7 +235,7 @@ describe('POST /api/tours/leads', () => {
 
     expect(res.status).toBe(201);
     expect(body).toEqual({ accepted: true });
-    expect(insertedLeads).toHaveLength(0);
+    expect(submittedLeads).toHaveLength(0);
     expect(global.fetch).not.toHaveBeenCalled();
   });
 
@@ -237,9 +257,12 @@ describe('POST /api/tours/leads', () => {
     expect(sixthRes.headers.get('X-RateLimit-Remaining')).toBe('0');
   });
 
-  it('suppresses duplicate submissions within 10 minutes with 200 duplicate:true and no new insert', async () => {
-    const { mock, insertedLeads } = buildMockSupabase({
-      recentLeads: [{ id: 'existing-lead', email: 'ALEX@example.com' }],
+  it('suppresses duplicate submissions atomically via RPC with 200 duplicate:true and no Discord notification', async () => {
+    const { mock } = buildMockSupabase({
+      rpcResult: {
+        data: { inserted: false, duplicate: true, id: 'existing-lead' },
+        error: null,
+      },
     });
     (getSupabaseAdmin as jest.Mock).mockReturnValue(mock);
 
@@ -248,8 +271,84 @@ describe('POST /api/tours/leads', () => {
 
     expect(res.status).toBe(200);
     expect(body).toEqual({ accepted: true, duplicate: true });
-    expect(insertedLeads).toHaveLength(0);
     expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  it('treats duplicate-check / submit RPC errors as 500 failures (never as non-duplicate)', async () => {
+    const errSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const { mock } = buildMockSupabase({
+      rpcResult: {
+        data: null,
+        error: { message: 'database unavailable' },
+      },
+    });
+    (getSupabaseAdmin as jest.Mock).mockReturnValue(mock);
+
+    const res = await POST(makeRequest(makeValidPayload()));
+    expect(res.status).toBe(500);
+    expect(global.fetch).not.toHaveBeenCalled();
+    errSpy.mockRestore();
+  });
+
+  it('rejects outbound_link (with valid URL) and contact_only tours while allowing invalid outbound_link fallback', async () => {
+    const outboundMock = buildMockSupabase({
+      bookingMode: 'outbound_link',
+      bookingUrl: 'https://chiangmaibikes.com/book/mhs',
+    });
+    (getSupabaseAdmin as jest.Mock).mockReturnValue(outboundMock.mock);
+    const outboundRes = await POST(makeRequest(makeValidPayload(), '198.51.100.61'));
+    expect(outboundRes.status).toBe(400);
+    expect(outboundMock.submittedLeads).toHaveLength(0);
+    expect(global.fetch).not.toHaveBeenCalled();
+
+    const contactMock = buildMockSupabase({
+      bookingMode: 'contact_only',
+      bookingUrl: null,
+    });
+    (getSupabaseAdmin as jest.Mock).mockReturnValue(contactMock.mock);
+    const contactRes = await POST(makeRequest(makeValidPayload(), '198.51.100.62'));
+    expect(contactRes.status).toBe(400);
+    expect(contactMock.submittedLeads).toHaveLength(0);
+    expect(global.fetch).not.toHaveBeenCalled();
+
+    // Invalid outbound URL falls back to request_form per resolveTourBookingAction
+    const fallbackMock = buildMockSupabase({
+      bookingMode: 'outbound_link',
+      bookingUrl: 'javascript:alert(1)',
+    });
+    (getSupabaseAdmin as jest.Mock).mockReturnValue(fallbackMock.mock);
+    const fallbackRes = await POST(makeRequest(makeValidPayload(), '198.51.100.63'));
+    expect(fallbackRes.status).toBe(201);
+    expect(fallbackMock.submittedLeads).toHaveLength(1);
+  });
+
+  it('fails fast with 500 in production when TOUR_LEAD_IP_HASH_SECRET is missing (no service-role fallback)', async () => {
+    const errSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    delete process.env.TOUR_LEAD_IP_HASH_SECRET;
+    process.env.SUPABASE_SERVICE_ROLE_KEY = 'should-never-be-used-for-ip-hashing';
+    (process.env as Record<string, string | undefined>).NODE_ENV = 'production';
+
+    const { mock, submittedLeads } = buildMockSupabase();
+    (getSupabaseAdmin as jest.Mock).mockReturnValue(mock);
+
+    const res = await POST(makeRequest(makeValidPayload(), '198.51.100.70'));
+    expect(res.status).toBe(500);
+    expect(submittedLeads).toHaveLength(0);
+    expect(global.fetch).not.toHaveBeenCalled();
+    errSpy.mockRestore();
+  });
+
+  it('uses dev-only fallback when TOUR_LEAD_IP_HASH_SECRET is unset outside production', async () => {
+    delete process.env.TOUR_LEAD_IP_HASH_SECRET;
+    (process.env as Record<string, string | undefined>).NODE_ENV = 'development';
+
+    const { mock, submittedLeads } = buildMockSupabase();
+    (getSupabaseAdmin as jest.Mock).mockReturnValue(mock);
+
+    const res = await POST(makeRequest(makeValidPayload(), '198.51.100.71'));
+    expect(res.status).toBe(201);
+    expect(submittedLeads).toHaveLength(1);
+    expect(submittedLeads[0].ip_hash).toMatch(/^[a-f0-9]{64}$/);
   });
 
   it('rejects past dates, invalid riders, invalid email, missing consent, and >2000 char messages', async () => {

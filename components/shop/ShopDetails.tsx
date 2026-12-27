@@ -100,25 +100,16 @@ export default function ShopDetails({ shop, premium, shopReviews = [] }: ShopDet
   const allToursGuided =
     tourCount > 0 && eligibleTours.every((tour) => tour.tour_type === 'guided')
 
-  const defaultTab: ShopProductTab = fleetCount > 0 ? 'motorcycles' : 'tours'
-  const [activeTab, setActiveTab] = useState<ShopProductTab>(() => {
-    if (tourCount === 0) return 'motorcycles'
-    if (typeof window !== 'undefined') {
-      const urlView = new URLSearchParams(window.location.search).get('view')
-      if (urlView === 'tours' || window.location.hash === '#tours') {
-        return 'tours'
-      }
-      if (urlView === 'motorcycles' && fleetCount > 0) {
-        return 'motorcycles'
-      }
-    }
-    return defaultTab
-  })
+  // Initialize deterministically identically on server and client to avoid hydration mismatches;
+  // URL state (?view=tours, ?view=motorcycles, #tours) is applied post-hydration via effects.
+  const defaultTab: ShopProductTab =
+    tourCount === 0 ? 'motorcycles' : fleetCount > 0 ? 'motorcycles' : 'tours'
+  const [activeTab, setActiveTab] = useState<ShopProductTab>(defaultTab)
 
-  // Listen to browser back/forward navigation for URL-synced tab state
+  // Apply URL state after hydration and listen to browser back/forward & hash navigation
   useEffect(() => {
     if (tourCount === 0 || typeof window === 'undefined') return
-    const handlePopState = () => {
+    const syncTabFromWindowUrl = () => {
       const urlView = new URLSearchParams(window.location.search).get('view')
       if (urlView === 'tours' || window.location.hash === '#tours') {
         setActiveTab('tours')
@@ -128,8 +119,13 @@ export default function ShopDetails({ shop, premium, shopReviews = [] }: ShopDet
         setActiveTab(defaultTab)
       }
     }
-    window.addEventListener('popstate', handlePopState)
-    return () => window.removeEventListener('popstate', handlePopState)
+    syncTabFromWindowUrl()
+    window.addEventListener('popstate', syncTabFromWindowUrl)
+    window.addEventListener('hashchange', syncTabFromWindowUrl)
+    return () => {
+      window.removeEventListener('popstate', syncTabFromWindowUrl)
+      window.removeEventListener('hashchange', syncTabFromWindowUrl)
+    }
   }, [tourCount, fleetCount, defaultTab])
 
   const handleTabChange = useCallback(

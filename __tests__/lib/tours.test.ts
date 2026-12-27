@@ -10,6 +10,7 @@ import {
   selectCardDisplayPrice,
   type TourPriceRow,
 } from '@/lib/tours';
+import { rentalShopTourService } from '@/services/rental-shop-tours';
 
 describe('Domain helpers, display gate & migration parsers (lib/tours.ts)', () => {
   describe('isTourPubliclyEligible', () => {
@@ -312,7 +313,32 @@ describe('Domain helpers, display gate & migration parsers (lib/tours.ts)', () =
       });
     });
 
-    it('parses unambiguous single price with unit and routes ranges/multi-band strings to price_note', () => {
+    it('rejects ranges, fractional durations, and open-ended durations (leaving tour draft)', () => {
+      const ambiguousCases = [
+        '3-5 days',
+        '3–5 days',
+        '3 to 5 days',
+        '3 or 5 days',
+        '3 days or 5 days',
+        '1.5 days',
+        '2,5 hours',
+        '0.5 day',
+        '1/2 day',
+        '2-3 hours',
+        '3+ days',
+        'Full day (8+ hours)',
+      ];
+      for (const raw of ambiguousCases) {
+        expect(parseLegacyTourDuration(raw)).toEqual({
+          duration_days: null,
+          duration_nights: null,
+          duration_hours: null,
+          duration_text: raw,
+        });
+      }
+    });
+
+    it('parses unambiguous single price with unit and routes ranges/multi-band/ambiguous strings to price_note', () => {
       const parsedSingle = parseLegacyTourPrice('From $1,480 per person', null);
       expect(parsedSingle.price_note).toBeNull();
       expect(parsedSingle.price).toEqual({
@@ -325,6 +351,62 @@ describe('Domain helpers, display gate & migration parsers (lib/tours.ts)', () =
         source_text: 'From $1,480 per person',
       });
 
+      const parsedIsoPp = parseLegacyTourPrice('From 500 EUR pp', null);
+      expect(parsedIsoPp.price_note).toBeNull();
+      expect(parsedIsoPp.price).toMatchObject({
+        amount: 500,
+        currency: 'EUR',
+        unit: 'per_person',
+        is_from: true,
+      });
+
+      const parsedDecimal = parseLegacyTourPrice('€12.50 per person', null);
+      expect(parsedDecimal.price_note).toBeNull();
+      expect(parsedDecimal.price).toMatchObject({
+        amount: 12.5,
+        currency: 'EUR',
+        unit: 'per_person',
+        is_from: false,
+      });
+
+      const parsedDesde = parseLegacyTourPrice('Desde US$1,250.50 per rider', null);
+      expect(parsedDesde.price_note).toBeNull();
+      expect(parsedDesde.price).toMatchObject({
+        amount: 1250.5,
+        currency: 'USD',
+        unit: 'per_rider',
+        is_from: true,
+      });
+
+      // European decimal comma must NEVER become thousands (12,50 -> 1250)
+      const euroComma = parseLegacyTourPrice('€12,50 per person', null);
+      expect(euroComma.price).toBeNull();
+      expect(euroComma.price_note).toBe('€12,50 per person');
+
+      // European dot thousands separator is ambiguous and stays in price_note
+      const euroDotThousands = parseLegacyTourPrice('€1.250 per person', null);
+      expect(euroDotThousands.price).toBeNull();
+      expect(euroDotThousands.price_note).toBe('€1.250 per person');
+
+      // Mixed separators or bad grouping stay in price_note
+      const badGrouping = parseLegacyTourPrice('$1,2345 per person', null);
+      expect(badGrouping.price).toBeNull();
+      expect(badGrouping.price_note).toBe('$1,2345 per person');
+
+      // Multiple currency tokens or column/text currency mismatch stay in price_note
+      const multiCurrency = parseLegacyTourPrice('$100 / €90 per person', null);
+      expect(multiCurrency.price).toBeNull();
+      expect(multiCurrency.price_note).toBe('$100 / €90 per person');
+
+      const mismatchCurrency = parseLegacyTourPrice('€500 per person', 'USD');
+      expect(mismatchCurrency.price).toBeNull();
+      expect(mismatchCurrency.price_note).toBe('€500 per person');
+
+      // Conflicting units stay in price_note
+      const multiUnit = parseLegacyTourPrice('$100 per day per person', null);
+      expect(multiUnit.price).toBeNull();
+      expect(multiUnit.price_note).toBe('$100 per day per person');
+
       const range = parseLegacyTourPrice('From $575 to $770', 'USD');
       expect(range.price).toBeNull();
       expect(range.price_note).toBe('From $575 to $770');
@@ -336,6 +418,22 @@ describe('Domain helpers, display gate & migration parsers (lib/tours.ts)', () =
       const unUnited = parseLegacyTourPrice('$200', 'USD');
       expect(unUnited.price).toBeNull();
       expect(unUnited.price_note).toBe('$200');
+    });
+
+    it('enforces read-only soak by throwing on all legacy rentalShopTourService write mutations', async () => {
+      await expect(
+        rentalShopTourService.addTour({ shop_id: 'shop-1', name: 'Old Tour' } as any)
+      ).rejects.toThrow(/read-only/i);
+      await expect(
+        rentalShopTourService.updateTour('tour-1', { name: 'Updated' })
+      ).rejects.toThrow(/read-only/i);
+      await expect(rentalShopTourService.removeTour('tour-1')).rejects.toThrow(/read-only/i);
+      await expect(
+        rentalShopTourService.updateAllToursForShop('shop-1', [])
+      ).rejects.toThrow(/read-only/i);
+      await expect(
+        rentalShopTourService.applySuggestedTours('shop-1', [])
+      ).rejects.toThrow(/read-only/i);
     });
 
     it('escapes formula-injection prefixes in CSV cells', () => {

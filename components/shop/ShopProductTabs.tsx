@@ -78,6 +78,7 @@ export default function ShopProductTabs({
 
   const toursSectionRef = useRef<HTMLDivElement>(null);
   const tourViewTrackedRef = useRef(false);
+  const contactDialogRef = useRef<HTMLDivElement>(null);
 
   // Fire tour_view once per page visit when Tours tab activates or #tours enters viewport
   useEffect(() => {
@@ -115,19 +116,62 @@ export default function ShopProductTabs({
     return () => observer.disconnect();
   }, [activeTab, shop.id, tourCount]);
 
-  // Escape key & focus restoration for contact-only modal
+  // Focus initialization, Tab trap, body scroll lock, Escape key & focus restoration for contact-only modal
   useEffect(() => {
     if (!contactModalState) return;
+
+    const trigger =
+      contactModalState.triggerEl ||
+      (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const getFocusables = () => {
+      const container = contactDialogRef.current;
+      if (!container) return [];
+      return Array.from(
+        container.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), input:not([disabled]):not([tabindex="-1"]), textarea:not([disabled]), select:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'
+        )
+      );
+    };
+
+    const focusablesOnOpen = getFocusables();
+    if (focusablesOnOpen.length > 0) {
+      focusablesOnOpen[0].focus();
+    } else {
+      contactDialogRef.current?.focus();
+    }
+
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
-        const trigger = contactModalState.triggerEl;
         setContactModalState(null);
-        trigger?.focus();
+        return;
+      }
+
+      if (e.key === 'Tab') {
+        const focusables = getFocusables();
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
       }
     };
+
     document.addEventListener('keydown', handleKey);
-    return () => document.removeEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('keydown', handleKey);
+      document.body.style.overflow = previousOverflow;
+      trigger?.focus();
+    };
   }, [contactModalState]);
 
   // Edge state: zero eligible tours -> omit tab switcher, render MotorcycleTable unchanged
@@ -273,10 +317,12 @@ export default function ShopProductTabs({
             />
             <div className="flex min-h-full items-center justify-center p-4">
               <div
+                ref={contactDialogRef}
                 role="dialog"
                 aria-modal="true"
                 aria-labelledby="tour-contact-modal-title"
-                className="relative w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl border border-gray-200 space-y-4"
+                tabIndex={-1}
+                className="relative w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl border border-gray-200 space-y-4 focus:outline-none"
               >
                 <div className="flex items-start justify-between gap-3">
                   <div>

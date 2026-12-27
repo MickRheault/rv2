@@ -450,27 +450,57 @@ export function parseLegacyTourDuration(
     };
   }
 
+  // Reject fractional durations ("1.5 days", "2,5 hrs"), numeric ranges ("3-5 days",
+  // "3–5 days", "3 to 5 days", "3 or 5 days", "1/2 day"), open-ended ("3+ days"),
+  // and multi-option unit phrases ("3 days or 5 days").
+  const isAmbiguous =
+    /\d+[.,]\d+/.test(durationText) ||
+    /\d+\s*(?:[-–—/]|\bto\b|\bor\b)\s*\d+/i.test(durationText) ||
+    /\d+\s*\+/.test(durationText) ||
+    /\b(?:days?|nights?|hours?|hrs?)\b.*\b(?:to|or)\b.*\b(?:days?|nights?|hours?|hrs?)\b/i.test(
+      durationText
+    );
+
+  if (isAmbiguous) {
+    return {
+      duration_days: null,
+      duration_nights: null,
+      duration_hours: null,
+      duration_text: durationText,
+    };
+  }
+
+  const daysMatches = Array.from(durationText.matchAll(/\b(\d+)\s*days?\b/gi));
+  const nightsMatches = Array.from(durationText.matchAll(/\b(\d+)\s*nights?\b/gi));
+  const hoursMatches = Array.from(durationText.matchAll(/\b(\d+)\s*(?:hours?|hrs?)\b/gi));
+
+  if (daysMatches.length > 1 || nightsMatches.length > 1 || hoursMatches.length > 1) {
+    return {
+      duration_days: null,
+      duration_nights: null,
+      duration_hours: null,
+      duration_text: durationText,
+    };
+  }
+
   let duration_days: number | null = null;
   let duration_nights: number | null = null;
   let duration_hours: number | null = null;
 
-  const daysMatch = durationText.match(/(\d+)\s*days?/i);
-  if (daysMatch) {
-    const parsed = Number.parseInt(daysMatch[1], 10);
+  if (daysMatches.length === 1) {
+    const parsed = Number.parseInt(daysMatches[0][1], 10);
     if (parsed > 0) duration_days = parsed;
   } else if (/(?:^|[^a-z])full\s+day(?:[^a-z]|$)/i.test(durationText)) {
     duration_days = 1;
   }
 
-  const nightsMatch = durationText.match(/(\d+)\s*nights?/i);
-  if (nightsMatch) {
-    const parsed = Number.parseInt(nightsMatch[1], 10);
+  if (nightsMatches.length === 1) {
+    const parsed = Number.parseInt(nightsMatches[0][1], 10);
     if (parsed >= 0) duration_nights = parsed;
   }
 
-  const hoursMatch = durationText.match(/(\d+)\s*(?:hours?|hrs?)/i);
-  if (hoursMatch) {
-    const parsed = Number.parseInt(hoursMatch[1], 10);
+  if (hoursMatches.length === 1) {
+    const parsed = Number.parseInt(hoursMatches[0][1], 10);
     if (parsed > 0) duration_hours = parsed;
   }
 
@@ -492,6 +522,11 @@ export interface ParsedLegacyTourPrice {
   source_text: string;
 }
 
+const CURRENCY_TOKEN_REGEX =
+  /(US\$|[$€£฿₫]|\b(?:USD|EUR|GBP|THB|VND|AUD|CAD|JPY|NZD|CHF|IDR|MYR|PHP|INR|MXN|MAD|ZAR|TRY|NPR)\b)/gi;
+
+const UNAMBIGUOUS_PRICE_NUMBER_REGEX = /^(?:\d+(?:\.\d{1,2})?|\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?)$/;
+
 export function parseLegacyTourPrice(
   rawPriceText: string | null | undefined,
   rawCurrency?: string | null
@@ -501,41 +536,54 @@ export function parseLegacyTourPrice(
     return { price: null, price_note: null };
   }
 
-  let currency = normalizeTourCurrency(rawCurrency);
-  if (!currency) {
-    if (priceText.includes('€')) currency = 'EUR';
-    else if (/US\$/i.test(priceText) || priceText.includes('$')) currency = 'USD';
-    else if (priceText.includes('฿')) currency = 'THB';
-    else if (priceText.includes('£')) currency = 'GBP';
-    else if (priceText.includes('₫')) currency = 'VND';
-    else {
-      const isoMatch = priceText.match(
-        /\b(USD|EUR|GBP|THB|VND|AUD|CAD|JPY|NZD|CHF|IDR|MYR|PHP|INR|MXN|MAD|ZAR|TRY|NPR)\b/i
-      );
-      if (isoMatch) currency = isoMatch[1].toUpperCase();
-    }
+  const columnCurrency = normalizeTourCurrency(rawCurrency);
+  const currencyTokens = Array.from(priceText.matchAll(CURRENCY_TOKEN_REGEX), (m) => m[1]);
+  const textCurrency =
+    currencyTokens.length === 1 ? normalizeTourCurrency(currencyTokens[0]) : null;
+
+  let currency: string | null = columnCurrency;
+  if (
+    currencyTokens.length > 1 ||
+    (columnCurrency !== null && textCurrency !== null && columnCurrency !== textCurrency)
+  ) {
+    currency = null;
+  } else if (currency === null) {
+    currency = textCurrency;
   }
 
   let unit: TourPriceUnit | null = null;
-  if (/(?:per\s+person|\/\s*person|\bpp\b)/i.test(priceText)) {
+  let unitMatchCount = 0;
+  if (/(?:per\s+person|\/\s*person\b|\bpp\b)/i.test(priceText)) {
     unit = 'per_person';
-  } else if (/(?:per\s+rider|\/\s*rider)/i.test(priceText)) {
+    unitMatchCount += 1;
+  }
+  if (/(?:per\s+rider|\/\s*rider\b)/i.test(priceText)) {
     unit = 'per_rider';
-  } else if (/(?:per\s+group|\/\s*group)/i.test(priceText)) {
+    unitMatchCount += 1;
+  }
+  if (/(?:per\s+group|\/\s*group\b)/i.test(priceText)) {
     unit = 'per_group';
-  } else if (/(?:per\s+day|\/\s*day)/i.test(priceText)) {
+    unitMatchCount += 1;
+  }
+  if (/(?:per\s+day|\/\s*day\b)/i.test(priceText)) {
     unit = 'per_day';
+    unitMatchCount += 1;
+  }
+  if (unitMatchCount !== 1) {
+    unit = null;
   }
 
   const numberMatches = priceText.match(/\d+(?:[.,]\d+)*/g) ?? [];
-  const looksLikeRange = /(?:\bto\b|[–—-])\s*[$€£฿₫]?\s*\d/i.test(priceText);
+  const looksLikeRange = /(?:\bto\b|[–—-])\s*(?:US\$|[$€£฿₫])?\s*\d/i.test(priceText);
 
   if (numberMatches.length === 1 && currency && unit && !looksLikeRange) {
-    const cleaned = numberMatches[0].replace(/,/g, '');
-    if (/^\d+(?:\.\d{1,2})?$/.test(cleaned)) {
+    const rawNumber = numberMatches[0];
+    // Reject European decimal commas (e.g. "12,50") and ambiguous grouping (e.g. "1.250")
+    if (UNAMBIGUOUS_PRICE_NUMBER_REGEX.test(rawNumber)) {
+      const cleaned = rawNumber.replace(/,/g, '');
       const amount = Number.parseFloat(cleaned);
       if (Number.isFinite(amount) && amount > 0) {
-        const is_from = /^\s*(?:starting\s+from|from|desde)\b/i.test(priceText);
+        const is_from = /^\s*(?:starting\s+from|starting\s+at|from|desde)\b/i.test(priceText);
         return {
           price: {
             label: priceText,

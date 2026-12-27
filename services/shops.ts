@@ -67,6 +67,7 @@ export interface ShopWithDetails extends RentalShop {
     Pick<RentalShopInclusion, 'id' | 'shop_id' | 'inclusion_text'> & Partial<RentalShopInclusion>
   >
   tours?: PublicShopTour[]
+  tour_count?: number
   rental_shop_service_locations: RentalShopServiceLocation[]
   rental_shop_conditions?: Array<
     Pick<RentalShopCondition, 'id' | 'shop_id' | 'condition_type_id' | 'condition_value' | 'notes'> &
@@ -338,6 +339,22 @@ export const SHOP_TOURS_PUBLIC_SELECT = `tours (
     tour_prices (id, label, amount, currency, basis, unit, is_from, bike_model, riders_min, riders_max, room, sort_order)
   )`
 
+export const SHOP_TOURS_COUNT_SELECT = `tours (count)`
+
+function applyPublicToursLimit(query: any): any {
+  let next = query
+  if (next && typeof next.order === 'function') {
+    next = next.order('created_at', { referencedTable: 'tours', ascending: true })
+    if (next && typeof next.order === 'function') {
+      next = next.order('id', { referencedTable: 'tours', ascending: true })
+    }
+  }
+  if (next && typeof next.limit === 'function') {
+    next = next.limit(MAX_PUBLIC_TOURS_PER_SHOP, { referencedTable: 'tours' })
+  }
+  return next
+}
+
 export const SHOP_MOTORCYCLE_RENTALS_SELECT = `
   ${MOTORCYCLE_LISTING_BASE_COLUMNS},
   brands (id, name),
@@ -403,11 +420,27 @@ export function attachHydratedRentalOffers<T extends Record<string, any>>(row: T
   return row
 }
 
-function filterPublicShopTours<T extends { tours?: any[] | null }>(shop: T): T {
+function filterPublicShopTours<T extends { tours?: any[] | null; tour_count?: number }>(shop: T): T {
   if (!shop || typeof shop !== 'object') {
     return shop
   }
   const rawTours = Array.isArray(shop.tours) ? shop.tours : []
+
+  // Handle PostgREST aggregate count shape: tours: [{ count: N }]
+  if (
+    rawTours.length === 1 &&
+    rawTours[0] &&
+    typeof rawTours[0] === 'object' &&
+    typeof rawTours[0].count === 'number' &&
+    !('id' in rawTours[0])
+  ) {
+    return {
+      ...shop,
+      tours: [],
+      tour_count: rawTours[0].count,
+    }
+  }
+
   const eligibleTours = rawTours
     .map((tour: any) => ({
       ...tour,
@@ -434,6 +467,7 @@ function filterPublicShopTours<T extends { tours?: any[] | null }>(shop: T): T {
   return {
     ...shop,
     tours: eligibleTours,
+    tour_count: typeof shop.tour_count === 'number' ? shop.tour_count : eligibleTours.length,
   }
 }
 
@@ -653,7 +687,7 @@ export const shopService = {
         ),
         business_statuses (*),
         ${shopInclusionsSelect},
-        ${SHOP_TOURS_PUBLIC_SELECT},
+        ${SHOP_TOURS_COUNT_SELECT},
         rental_shop_service_locations (*)${shopConditionsSelectFragment}
       `
 
@@ -841,7 +875,9 @@ export const shopService = {
       filterPublicShopTours(shop)
     )
     if (hasTours) {
-      filteredData = filteredData.filter(shop => (shop.tours || []).length > 0)
+      filteredData = filteredData.filter(
+        shop => (shop.tour_count ?? (shop.tours || []).length) > 0
+      )
     }
     if (hasServiceLocations) {
       filteredData = filteredData.filter(shop => shop.rental_shop_service_locations.length > 0)
@@ -890,9 +926,10 @@ export const shopService = {
           ${MOTORCYCLE_LISTING_CONDITIONS_SELECT}`
       : SHOP_MOTORCYCLE_RENTALS_SELECT
 
-    const { data, error } = await typedSupabase
-      .from('rental_shops')
-      .select(`
+    const shopByIdQuery = applyPublicToursLimit(
+      typedSupabase
+        .from('rental_shops')
+        .select(`
         *,
         cities (
           *,
@@ -910,8 +947,9 @@ export const shopService = {
           ${motorcycleRentalsSelect}
         )
       `)
-      .eq('id', id)
-      .single()
+        .eq('id', id)
+    )
+    const { data, error } = await shopByIdQuery.single()
 
     if (error) {
       console.error('Error fetching shop:', error)
@@ -929,9 +967,10 @@ export const shopService = {
 
   // Get shop by slug
   async getShopBySlug(slug: string) {
-    const { data, error } = await typedSupabase
-      .from('rental_shops')
-      .select(`
+    const shopBySlugQuery = applyPublicToursLimit(
+      typedSupabase
+        .from('rental_shops')
+        .select(`
         *,
         cities (
           id,
@@ -959,8 +998,9 @@ export const shopService = {
           ${SHOP_MOTORCYCLE_RENTALS_SELECT}
         )
       `)
-      .eq('slug', slug)
-      .single()
+        .eq('slug', slug)
+    )
+    const { data, error } = await shopBySlugQuery.single()
 
     if (error) {
       console.error('Error fetching shop:', error)
@@ -985,9 +1025,10 @@ export const shopService = {
     })
 
     // Fetch shop data
-    const { data, error } = await typedSupabase
-      .from('rental_shops')
-      .select(`
+    const shopByLocSlugQuery = applyPublicToursLimit(
+      typedSupabase
+        .from('rental_shops')
+        .select(`
         *,
         cities (
           id,
@@ -1015,8 +1056,9 @@ export const shopService = {
           ${SHOP_MOTORCYCLE_RENTALS_SELECT}
         )
       `)
-      .eq('slug', slug)
-      .single()
+        .eq('slug', slug)
+    )
+    const { data, error } = await shopByLocSlugQuery.single()
 
     if (error) {
       console.error('Error fetching shop by location and slug:', error)
@@ -1237,9 +1279,10 @@ export const shopService = {
 
   // Get shops with tours
   async getShopsWithTours(limit?: number) {
-    let query = typedSupabase
-      .from('rental_shops')
-      .select(`
+    let query = applyPublicToursLimit(
+      typedSupabase
+        .from('rental_shops')
+        .select(`
         *,
         cities (
           *,
@@ -1256,7 +1299,8 @@ export const shopService = {
           tour_prices (id, label, amount, currency, basis, unit, is_from, bike_model, riders_min, riders_max, room, sort_order)
         )
       `)
-      .order('rating', { ascending: false, nullsFirst: false })
+        .order('rating', { ascending: false, nullsFirst: false })
+    )
 
     // Filter by active business status
     const activeStatusIds = await getActiveBusinessStatusIds()

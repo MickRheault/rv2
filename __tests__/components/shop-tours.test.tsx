@@ -1,5 +1,15 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { TextEncoder, TextDecoder } from 'util';
+if (typeof globalThis.TextEncoder === 'undefined') {
+  (globalThis as any).TextEncoder = TextEncoder;
+}
+if (typeof globalThis.TextDecoder === 'undefined') {
+  (globalThis as any).TextDecoder = TextDecoder;
+}
+
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { hydrateRoot } from 'react-dom/client';
 import ShopDetails from '@/components/shop/ShopDetails';
+import TourLeadModal from '@/components/shop/TourLeadModal';
 import { acceptAllCookies, clearConsent } from '@/lib/analytics/consent';
 import { getGADisableKey, syncGAConsentState } from '@/lib/analytics/gtag';
 import type { PublicShopTour } from '@/lib/tours';
@@ -364,5 +374,200 @@ describe('Shop Page Tours UI & Booking Flows', () => {
         riders: 2,
       })
     );
+  });
+
+  it('hydrates a static mixed-shop page at ?view=tours and #tours without hydration mismatch, then handles browser history navigation', async () => {
+    const mixedShop = makeShop({
+      motorcycle_rentals: [{ id: 'bike-1' }, { id: 'bike-2' }],
+      tours: [makeTour()],
+    });
+
+    // 1. Static/SSR markup renders Motorcycles deterministically regardless of URL
+    const { renderToString } = require('react-dom/server.node') as typeof import('react-dom/server');
+    const ssrHtml = renderToString(<ShopDetails shop={mixedShop} />);
+    expect(ssrHtml).toContain('data-testid="motorcycle-table"');
+
+    // 2. Client opens static HTML at ?view=tours
+    window.history.replaceState({}, '', '/shop/thailand/chiang-mai/chiang-mai-bikes?view=tours');
+    const container = document.createElement('div');
+    container.innerHTML = ssrHtml;
+    document.body.appendChild(container);
+
+    const consoleErrSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    let root: ReturnType<typeof hydrateRoot> | null = null;
+    try {
+      await act(async () => {
+        root = hydrateRoot(container, <ShopDetails shop={mixedShop} />);
+      });
+
+      const hydrationErrors = consoleErrSpy.mock.calls.filter((args) =>
+        args.some((arg) => typeof arg === 'string' && /hydrat/i.test(arg))
+      );
+      expect(hydrationErrors).toHaveLength(0);
+
+      // Post-hydration effect switches active tab to Tours
+      await waitFor(() => {
+        expect(screen.getByRole('tab', { name: /Tours/i })).toHaveAttribute(
+          'aria-selected',
+          'true'
+        );
+      });
+
+      // Browser history back to ?view=motorcycles switches back to Motorcycles
+      await act(async () => {
+        window.history.pushState(
+          {},
+          '',
+          '/shop/thailand/chiang-mai/chiang-mai-bikes?view=motorcycles'
+        );
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      });
+      expect(screen.getByRole('tab', { name: /Motorcycles/i })).toHaveAttribute(
+        'aria-selected',
+        'true'
+      );
+
+      // Hash #tours navigation activates Tours tab
+      await act(async () => {
+        window.history.pushState({}, '', '/shop/thailand/chiang-mai/chiang-mai-bikes#tours');
+        window.dispatchEvent(new HashChangeEvent('hashchange'));
+      });
+      expect(screen.getByRole('tab', { name: /Tours/i })).toHaveAttribute('aria-selected', 'true');
+    } finally {
+      if (root) {
+        await act(async () => {
+          root!.unmount();
+        });
+      }
+      container.remove();
+      consoleErrSpy.mockRestore();
+    }
+  });
+
+  it('locks TourLeadModal while submitting and isolates async results by modal session', async () => {
+    let resolveFirstRequest!: (value: any) => void;
+    (global.fetch as jest.Mock).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveFirstRequest = resolve;
+        })
+    );
+
+    const onClose = jest.fn();
+    const tourA = makeTour({ id: 'tour-a', name: 'Tour Alpha' });
+    const tourB = makeTour({ id: 'tour-b', name: 'Tour Beta' });
+    const shop = { id: 'shop-1', provider_name: 'Chiang Mai Bikes' };
+
+    const { rerender } = render(
+      <TourLeadModal
+        isOpen={true}
+        onClose={onClose}
+        tour={tourA}
+        shop={shop}
+        sourcePage="/shop/thailand/chiang-mai/chiang-mai-bikes"
+      />
+    );
+
+    const futureDate = new Date(Date.now() + 14 * 86_400_000).toISOString().slice(0, 10);
+    fireEvent.change(screen.getByLabelText(/Preferred start date/i), {
+      target: { value: futureDate },
+    });
+    fireEvent.change(screen.getByLabelText(/Your name/i), { target: { value: 'Alex Rider' } });
+    fireEvent.change(screen.getByLabelText(/^Email/i), { target: { value: 'alex@example.com' } });
+    fireEvent.click(screen.getByRole('checkbox'));
+
+    // Start submit (fetch remains pending)
+    fireEvent.click(screen.getByRole('button', { name: 'Send tour request' }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Sending/i })).toBeDisabled();
+    });
+
+    // Escape, close button, and backdrop are all blocked while submitting
+    fireEvent.keyDown(document, { key: 'Escape' });
+    const closeBtn = screen.getByRole('button', { name: 'Close booking dialog' });
+    expect(closeBtn).toBeDisabled();
+    fireEvent.click(closeBtn);
+    const backdrop = document.querySelector('[aria-hidden="true"].fixed.inset-0') as HTMLElement;
+    fireEvent.click(backdrop);
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Even if parent switches to Tour Beta before Tour Alpha's fetch resolves,
+    // the late response must NOT mark Tour Beta submitted or emit analytics.
+    rerender(
+      <TourLeadModal
+        isOpen={true}
+        onClose={onClose}
+        tour={tourB}
+        shop={shop}
+        sourcePage="/shop/thailand/chiang-mai/chiang-mai-bikes"
+      />
+    );
+    expect(screen.getByText('Tour Beta')).toBeInTheDocument();
+
+    await act(async () => {
+      resolveFirstRequest({
+        ok: true,
+        status: 201,
+        json: async () => ({ accepted: true, id: 'stale-lead-id' }),
+      });
+    });
+
+    // Tour Beta must still show the blank form, NOT the success screen
+    expect(screen.queryByText(/we've received your request/i)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Send tour request' })).toBeEnabled();
+    expect(gtagMock).not.toHaveBeenCalledWith(
+      'event',
+      'tour_lead_submit',
+      expect.anything()
+    );
+  });
+
+  it('initializes focus and traps Tab/Shift+Tab inside the contact-only dialog', () => {
+    const contactTour = makeTour({
+      id: 'tour-contact-trap',
+      name: 'Contact Trap Tour',
+      booking_mode: 'contact_only',
+      tour_prices: [],
+      price_note: null,
+    });
+
+    render(
+      <ShopDetails
+        shop={makeShop({
+          motorcycle_rentals: [],
+          tours: [contactTour],
+        })}
+      />
+    );
+
+    const triggerBtn = screen.getByRole('button', { name: 'Contact shop to book' });
+    triggerBtn.focus();
+    fireEvent.click(triggerBtn);
+
+    const dialog = screen.getByRole('dialog');
+    expect(dialog.contains(document.activeElement)).toBe(true);
+
+    const focusables = Array.from(
+      dialog.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'
+      )
+    );
+    expect(focusables.length).toBeGreaterThanOrEqual(2);
+
+    // Focus should initialize on the first focusable element inside the dialog
+    expect(document.activeElement).toBe(focusables[0]);
+
+    // Shift+Tab from first wraps to last
+    fireEvent.keyDown(document, { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(focusables[focusables.length - 1]);
+
+    // Tab from last wraps back to first
+    fireEvent.keyDown(document, { key: 'Tab', shiftKey: false });
+    expect(document.activeElement).toBe(focusables[0]);
+
+    // Escape closes dialog and restores focus to trigger button
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(triggerBtn);
   });
 });

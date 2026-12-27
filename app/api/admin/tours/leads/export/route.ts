@@ -8,6 +8,8 @@ import { TourServiceError, tourService } from '@/services/tours';
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+const EXPORT_PAGE_SIZE = 500;
+const MAX_EXPORT_ROWS = 10_000;
 
 export async function GET(request: NextRequest) {
   if (!(await isAuthorizedTourEditor(request))) {
@@ -46,17 +48,57 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'Invalid to date (use YYYY-MM-DD)' }, { status: 400 });
     }
 
-    const { leads } = await tourService.listTourLeads({
+    const firstPage = await tourService.listTourLeads({
       status,
       shopId,
       tourId,
       from,
       to,
-      limit: 500,
+      limit: EXPORT_PAGE_SIZE,
       offset: 0,
     });
 
-    const csv = tourService.formatTourLeadsCsv(leads);
+    if (firstPage.total > MAX_EXPORT_ROWS) {
+      return NextResponse.json(
+        {
+          error: `Export exceeds the maximum of ${MAX_EXPORT_ROWS.toLocaleString()} matching leads (${firstPage.total.toLocaleString()} found). Narrow your filters before exporting.`,
+        },
+        { status: 422, headers: { 'Cache-Control': 'no-store' } }
+      );
+    }
+
+    const allLeads = [...firstPage.leads];
+    let offset = firstPage.leads.length;
+
+    while (allLeads.length < firstPage.total && firstPage.leads.length > 0) {
+      const nextPage = await tourService.listTourLeads({
+        status,
+        shopId,
+        tourId,
+        from,
+        to,
+        limit: EXPORT_PAGE_SIZE,
+        offset,
+      });
+
+      if (nextPage.leads.length === 0) {
+        break;
+      }
+
+      allLeads.push(...nextPage.leads);
+      offset += nextPage.leads.length;
+
+      if (allLeads.length > MAX_EXPORT_ROWS) {
+        return NextResponse.json(
+          {
+            error: `Export exceeded the maximum of ${MAX_EXPORT_ROWS.toLocaleString()} leads while paginating. Narrow your filters before exporting.`,
+          },
+          { status: 422, headers: { 'Cache-Control': 'no-store' } }
+        );
+      }
+    }
+
+    const csv = tourService.formatTourLeadsCsv(allLeads);
     const filename = `gmr-tour-leads-${new Date().toISOString().slice(0, 10)}.csv`;
 
     return new NextResponse(csv, {

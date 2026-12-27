@@ -4,8 +4,15 @@
 
 DO $$
 DECLARE
+  v_gs_shop_count INT := 0;
+  v_gs_fleet_count INT := 0;
+  v_gs_accounting_count INT := 0;
   v_gs_canonical_shop_id UUID;
   v_gs_dup_shop_id UUID;
+  v_gs_conflict_count INT := 0;
+  v_gs_exact_match_count INT := 0;
+  v_gs_rehomed_count INT := 0;
+  v_gs_remaining_count INT := 0;
   v_gs_deduped_count INT := 0;
   v_source_count INT := 0;
   v_inserted_tours INT := 0;
@@ -24,10 +31,17 @@ DECLARE
   v_duration_days INT;
   v_duration_nights INT;
   v_duration_hours INT;
+  v_duration_ambiguous BOOLEAN;
+  v_days_matches INT;
+  v_nights_matches INT;
+  v_hours_matches INT;
   v_match TEXT[];
 
   v_price_text TEXT;
   v_norm_currency CHAR(3);
+  v_text_currency CHAR(3);
+  v_currency_tokens TEXT[];
+  v_unit_match_count INT;
   v_price_amount NUMERIC(12,2);
   v_price_unit TEXT;
   v_price_is_from BOOLEAN;
@@ -36,52 +50,148 @@ DECLARE
   v_status TEXT;
   v_new_tour_id UUID;
   v_numbers TEXT[];
+  v_raw_number TEXT;
   v_cleaned_price TEXT;
 BEGIN
   -- --------------------------------------------------------------------------
   -- 1. Dedupe GS Traveler (FLEET SITE / ACCOUNTING shop pair)
-  --    Identify canonical active shop and duplicate shop sharing identical tours.
+  --    Verify exact shop counts, compare source fields (name, duration_text,
+  --    price_text, distance_km, currency), and abort before deleting on any
+  --    unexpected difference or count.
   -- --------------------------------------------------------------------------
-  SELECT rs.id
-    INTO v_gs_canonical_shop_id
+  SELECT
+    count(*),
+    count(*) FILTER (WHERE rs.provider_name ILIKE '%FLEET SITE%'),
+    count(*) FILTER (WHERE rs.provider_name ILIKE '%ACCOUNTING%')
+    INTO v_gs_shop_count, v_gs_fleet_count, v_gs_accounting_count
     FROM public.rental_shops rs
-    LEFT JOIN public.business_statuses bs ON bs.id = rs.business_status_id
    WHERE rs.provider_name ILIKE '%GS Traveler%'
-     AND (rs.provider_name ILIKE '%FLEET SITE%' OR lower(COALESCE(bs.status_code, '')) IN ('operational', 'active'))
-   ORDER BY
-     CASE WHEN lower(COALESCE(bs.status_code, '')) IN ('operational', 'active') THEN 0 ELSE 1 END,
-     CASE WHEN rs.provider_name ILIKE '%FLEET SITE%' THEN 0 ELSE 1 END,
-     rs.created_at ASC
-   LIMIT 1;
+     AND (rs.provider_name ILIKE '%FLEET SITE%' OR rs.provider_name ILIKE '%ACCOUNTING%');
 
-  IF v_gs_canonical_shop_id IS NOT NULL THEN
-    FOR v_gs_dup_shop_id IN
-      SELECT rs.id
-        FROM public.rental_shops rs
-       WHERE rs.provider_name ILIKE '%GS Traveler%'
-         AND rs.id <> v_gs_canonical_shop_id
-         AND (rs.provider_name ILIKE '%ACCOUNTING%' OR rs.provider_name ILIKE '%FLEET SITE%')
-    LOOP
-      -- Move any unique tours not already present on canonical shop
-      UPDATE public.rental_shop_tours dup
-         SET shop_id = v_gs_canonical_shop_id
-       WHERE dup.shop_id = v_gs_dup_shop_id
-         AND NOT EXISTS (
-           SELECT 1
-             FROM public.rental_shop_tours canon
-            WHERE canon.shop_id = v_gs_canonical_shop_id
-              AND lower(btrim(regexp_replace(canon.name, '\s+', ' ', 'g'))) =
-                  lower(btrim(regexp_replace(dup.name, '\s+', ' ', 'g')))
-         );
-
-      -- Remove duplicate rows on the duplicate shop record
-      DELETE FROM public.rental_shop_tours
-       WHERE shop_id = v_gs_dup_shop_id;
-      GET DIAGNOSTICS v_gs_deduped_count = ROW_COUNT;
-    END LOOP;
+  IF v_gs_shop_count > 2 OR v_gs_fleet_count > 1 OR v_gs_accounting_count > 1 THEN
+    RAISE EXCEPTION 'Aborting GS Traveler dedupe: unexpected shop counts (total=%, fleet=%, accounting=%)',
+      v_gs_shop_count, v_gs_fleet_count, v_gs_accounting_count;
   END IF;
 
-  RAISE NOTICE 'GS Traveler deduplicated tour rows removed: %', v_gs_deduped_count;
+  IF v_gs_fleet_count = 1 AND v_gs_accounting_count = 1 THEN
+    SELECT rs.id
+      INTO v_gs_canonical_shop_id
+      FROM public.rental_shops rs
+      JOIN public.business_statuses bs ON bs.id = rs.business_status_id
+     WHERE rs.provider_name ILIKE '%GS Traveler%'
+       AND rs.provider_name ILIKE '%FLEET SITE%'
+       AND lower(btrim(COALESCE(bs.status_code, ''))) IN ('operational', 'active');
+
+    IF v_gs_canonical_shop_id IS NULL THEN
+      RAISE EXCEPTION 'Aborting GS Traveler dedupe: canonical FLEET SITE shop is not active';
+    END IF;
+
+    SELECT rs.id
+      INTO v_gs_dup_shop_id
+      FROM public.rental_shops rs
+     WHERE rs.provider_name ILIKE '%GS Traveler%'
+       AND rs.provider_name ILIKE '%ACCOUNTING%'
+       AND rs.id <> v_gs_canonical_shop_id;
+
+    IF v_gs_dup_shop_id IS NULL THEN
+      RAISE EXCEPTION 'Aborting GS Traveler dedupe: could not resolve distinct ACCOUNTING shop';
+    END IF;
+
+    -- Guard 1: Abort if any same-named tour differs in duration_text, price_text, distance_km, or currency
+    SELECT count(*)
+      INTO v_gs_conflict_count
+      FROM public.rental_shop_tours dup
+      JOIN public.rental_shop_tours canon
+        ON canon.shop_id = v_gs_canonical_shop_id
+       AND lower(btrim(regexp_replace(canon.name, '\s+', ' ', 'g'))) =
+           lower(btrim(regexp_replace(dup.name, '\s+', ' ', 'g')))
+     WHERE dup.shop_id = v_gs_dup_shop_id
+       AND (
+         NULLIF(btrim(COALESCE(canon.duration_text, '')), '') IS DISTINCT FROM
+           NULLIF(btrim(COALESCE(dup.duration_text, '')), '')
+         OR NULLIF(btrim(COALESCE(canon.price_text, '')), '') IS DISTINCT FROM
+           NULLIF(btrim(COALESCE(dup.price_text, '')), '')
+         OR canon.distance_km IS DISTINCT FROM dup.distance_km
+         OR NULLIF(upper(btrim(COALESCE(canon.currency, ''))), '') IS DISTINCT FROM
+           NULLIF(upper(btrim(COALESCE(dup.currency, ''))), '')
+       );
+
+    IF v_gs_conflict_count > 0 THEN
+      RAISE EXCEPTION 'Aborting GS Traveler dedupe: % same-named tour(s) differ in duration_text, price_text, distance_km, or currency between duplicate shop % and canonical shop %',
+        v_gs_conflict_count, v_gs_dup_shop_id, v_gs_canonical_shop_id;
+    END IF;
+
+    -- Guard 2: Verify exact-match duplicate count is within expected bounds before deleting anything
+    SELECT count(*)
+      INTO v_gs_exact_match_count
+      FROM public.rental_shop_tours dup
+     WHERE dup.shop_id = v_gs_dup_shop_id
+       AND EXISTS (
+         SELECT 1
+           FROM public.rental_shop_tours canon
+          WHERE canon.shop_id = v_gs_canonical_shop_id
+            AND lower(btrim(regexp_replace(canon.name, '\s+', ' ', 'g'))) =
+                lower(btrim(regexp_replace(dup.name, '\s+', ' ', 'g')))
+            AND NULLIF(btrim(COALESCE(canon.duration_text, '')), '') IS NOT DISTINCT FROM
+                NULLIF(btrim(COALESCE(dup.duration_text, '')), '')
+            AND NULLIF(btrim(COALESCE(canon.price_text, '')), '') IS NOT DISTINCT FROM
+                NULLIF(btrim(COALESCE(dup.price_text, '')), '')
+            AND canon.distance_km IS NOT DISTINCT FROM dup.distance_km
+            AND NULLIF(upper(btrim(COALESCE(canon.currency, ''))), '') IS NOT DISTINCT FROM
+                NULLIF(upper(btrim(COALESCE(dup.currency, ''))), '')
+       );
+
+    IF v_gs_exact_match_count > 50 THEN
+      RAISE EXCEPTION 'Aborting GS Traveler dedupe: unexpected duplicate row count (%) exceeds safety threshold',
+        v_gs_exact_match_count;
+    END IF;
+
+    -- Re-home any truly unique tours (name not present on canonical shop)
+    UPDATE public.rental_shop_tours dup
+       SET shop_id = v_gs_canonical_shop_id
+     WHERE dup.shop_id = v_gs_dup_shop_id
+       AND NOT EXISTS (
+         SELECT 1
+           FROM public.rental_shop_tours canon
+          WHERE canon.shop_id = v_gs_canonical_shop_id
+            AND lower(btrim(regexp_replace(canon.name, '\s+', ' ', 'g'))) =
+                lower(btrim(regexp_replace(dup.name, '\s+', ' ', 'g')))
+       );
+    GET DIAGNOSTICS v_gs_rehomed_count = ROW_COUNT;
+
+    -- Delete ONLY verified field-for-field duplicates on the duplicate shop
+    DELETE FROM public.rental_shop_tours dup
+     WHERE dup.shop_id = v_gs_dup_shop_id
+       AND EXISTS (
+         SELECT 1
+           FROM public.rental_shop_tours canon
+          WHERE canon.shop_id = v_gs_canonical_shop_id
+            AND lower(btrim(regexp_replace(canon.name, '\s+', ' ', 'g'))) =
+                lower(btrim(regexp_replace(dup.name, '\s+', ' ', 'g')))
+            AND NULLIF(btrim(COALESCE(canon.duration_text, '')), '') IS NOT DISTINCT FROM
+                NULLIF(btrim(COALESCE(dup.duration_text, '')), '')
+            AND NULLIF(btrim(COALESCE(canon.price_text, '')), '') IS NOT DISTINCT FROM
+                NULLIF(btrim(COALESCE(dup.price_text, '')), '')
+            AND canon.distance_km IS NOT DISTINCT FROM dup.distance_km
+            AND NULLIF(upper(btrim(COALESCE(canon.currency, ''))), '') IS NOT DISTINCT FROM
+                NULLIF(upper(btrim(COALESCE(dup.currency, ''))), '')
+       );
+    GET DIAGNOSTICS v_gs_deduped_count = ROW_COUNT;
+
+    -- Post-check: ensure no unexpected rows remain on duplicate shop
+    SELECT count(*)
+      INTO v_gs_remaining_count
+      FROM public.rental_shop_tours
+     WHERE shop_id = v_gs_dup_shop_id;
+
+    IF v_gs_remaining_count > 0 THEN
+      RAISE EXCEPTION 'Aborting GS Traveler dedupe: % unexpected row(s) remained on duplicate shop %',
+        v_gs_remaining_count, v_gs_dup_shop_id;
+    END IF;
+  END IF;
+
+  RAISE NOTICE 'GS Traveler dedupe complete: rehomed=%, exact_duplicates_removed=%',
+    v_gs_rehomed_count, v_gs_deduped_count;
 
   -- --------------------------------------------------------------------------
   -- 2-6. Normalize, dedupe per shop, parse duration & price, insert tours/prices
@@ -150,28 +260,60 @@ BEGIN
       v_suffix := v_suffix + 1;
     END LOOP;
 
-    -- Duration parsing (never invent numbers)
+    -- Duration parsing (never invent numbers; reject ranges, fractions, and ambiguous durations)
     v_duration_text := rec.duration_text;
     v_duration_days := NULL;
     v_duration_nights := NULL;
     v_duration_hours := NULL;
+    v_duration_ambiguous := false;
 
     IF v_duration_text IS NOT NULL THEN
-      v_match := regexp_match(v_duration_text, '(\d+)\s*days?', 'i');
-      IF v_match IS NOT NULL AND (v_match[1])::INT > 0 THEN
-        v_duration_days := (v_match[1])::INT;
-      ELSIF v_duration_text ~* '(^|[^a-z])full\s+day([^a-z]|$)' THEN
-        v_duration_days := 1;
+      -- Reject fractional numbers (e.g. "1.5 days", "2,5 hours"), numeric ranges
+      -- (e.g. "3-5 days", "3–5 days", "3 to 5 days", "3 or 5 days", "1/2 day"),
+      -- open-ended durations (e.g. "3+ days"), and multi-option strings (e.g. "3 days or 5 days").
+      IF v_duration_text ~ '\d+[.,]\d+'
+         OR v_duration_text ~* '\d+\s*(?:[-–—/]|\mto\M|\mor\M)\s*\d+'
+         OR v_duration_text ~ '\d+\s*\+'
+         OR v_duration_text ~* '\m(?:days?|nights?|hours?|hrs?)\M.*\m(?:to|or)\M.*\m(?:days?|nights?|hours?|hrs?)\M'
+      THEN
+        v_duration_ambiguous := true;
       END IF;
 
-      v_match := regexp_match(v_duration_text, '(\d+)\s*nights?', 'i');
-      IF v_match IS NOT NULL AND (v_match[1])::INT >= 0 THEN
-        v_duration_nights := (v_match[1])::INT;
-      END IF;
+      IF NOT v_duration_ambiguous THEN
+        SELECT count(*)
+          INTO v_days_matches
+          FROM regexp_matches(v_duration_text, '\m(\d+)\s*days?\M', 'gi');
+        SELECT count(*)
+          INTO v_nights_matches
+          FROM regexp_matches(v_duration_text, '\m(\d+)\s*nights?\M', 'gi');
+        SELECT count(*)
+          INTO v_hours_matches
+          FROM regexp_matches(v_duration_text, '\m(\d+)\s*(?:hours?|hrs?)\M', 'gi');
 
-      v_match := regexp_match(v_duration_text, '(\d+)\s*(?:hours?|hrs?)', 'i');
-      IF v_match IS NOT NULL AND (v_match[1])::INT > 0 THEN
-        v_duration_hours := (v_match[1])::INT;
+        IF v_days_matches <= 1 AND v_nights_matches <= 1 AND v_hours_matches <= 1 THEN
+          IF v_days_matches = 1 THEN
+            v_match := regexp_match(v_duration_text, '\m(\d+)\s*days?\M', 'i');
+            IF v_match IS NOT NULL AND (v_match[1])::INT > 0 THEN
+              v_duration_days := (v_match[1])::INT;
+            END IF;
+          ELSIF v_duration_text ~* '(^|[^a-z])full\s+day([^a-z]|$)' THEN
+            v_duration_days := 1;
+          END IF;
+
+          IF v_nights_matches = 1 THEN
+            v_match := regexp_match(v_duration_text, '\m(\d+)\s*nights?\M', 'i');
+            IF v_match IS NOT NULL AND (v_match[1])::INT >= 0 THEN
+              v_duration_nights := (v_match[1])::INT;
+            END IF;
+          END IF;
+
+          IF v_hours_matches = 1 THEN
+            v_match := regexp_match(v_duration_text, '\m(\d+)\s*(?:hours?|hrs?)\M', 'i');
+            IF v_match IS NOT NULL AND (v_match[1])::INT > 0 THEN
+              v_duration_hours := (v_match[1])::INT;
+            END IF;
+          END IF;
+        END IF;
       END IF;
     END IF;
 
@@ -194,6 +336,9 @@ BEGIN
 
     -- Price parsing (never invent currency, amount, unit, or bike_included)
     v_price_text := rec.price_text;
+    v_text_currency := NULL;
+    v_currency_tokens := NULL;
+    v_unit_match_count := 0;
     v_price_amount := NULL;
     v_price_unit := NULL;
     v_price_is_from := false;
@@ -201,33 +346,61 @@ BEGIN
     v_has_structured_price := false;
 
     IF v_price_text IS NOT NULL THEN
-      -- Infer currency from symbol/code in price_text if column currency was absent
-      IF v_norm_currency IS NULL THEN
-        IF v_price_text ~ '€' THEN v_norm_currency := 'EUR';
-        ELSIF v_price_text ~* 'US\$' OR v_price_text ~ '\$' THEN v_norm_currency := 'USD';
-        ELSIF v_price_text ~ '฿' THEN v_norm_currency := 'THB';
-        ELSIF v_price_text ~ '£' THEN v_norm_currency := 'GBP';
-        ELSIF v_price_text ~ '₫' THEN v_norm_currency := 'VND';
-        ELSE
-          v_match := regexp_match(v_price_text, '\b(USD|EUR|GBP|THB|VND|AUD|CAD|JPY|NZD|CHF|IDR|MYR|PHP|INR|MXN|MAD|ZAR|TRY|NPR)\b', 'i');
-          IF v_match IS NOT NULL THEN
-            v_norm_currency := upper(v_match[1])::CHAR(3);
-          END IF;
-        END IF;
+      -- Collect all currency symbols/ISO codes in price_text to reject multi-currency strings
+      SELECT array_agg(m[1])
+        INTO v_currency_tokens
+        FROM regexp_matches(
+          v_price_text,
+          '(US\$|[\$€£฿₫]|\m(?:USD|EUR|GBP|THB|VND|AUD|CAD|JPY|NZD|CHF|IDR|MYR|PHP|INR|MXN|MAD|ZAR|TRY|NPR)\M)',
+          'gi'
+        ) AS m;
+
+      IF COALESCE(array_length(v_currency_tokens, 1), 0) = 1 THEN
+        CASE upper(btrim(v_currency_tokens[1]))
+          WHEN '€' THEN v_text_currency := 'EUR';
+          WHEN '$' THEN v_text_currency := 'USD';
+          WHEN 'US$' THEN v_text_currency := 'USD';
+          WHEN '฿' THEN v_text_currency := 'THB';
+          WHEN '£' THEN v_text_currency := 'GBP';
+          WHEN '₫' THEN v_text_currency := 'VND';
+          ELSE
+            v_text_currency := upper(btrim(v_currency_tokens[1]))::CHAR(3);
+        END CASE;
       END IF;
 
-      -- Detect explicit unit
-      IF v_price_text ~* '(per\s+person|/\s*person|\bpp\b)' THEN
+      -- Reject if multiple currency tokens appear or if column currency conflicts with text currency
+      IF COALESCE(array_length(v_currency_tokens, 1), 0) > 1
+         OR (v_norm_currency IS NOT NULL AND v_text_currency IS NOT NULL AND v_norm_currency <> v_text_currency)
+      THEN
+        v_norm_currency := NULL;
+      ELSIF v_norm_currency IS NULL THEN
+        v_norm_currency := v_text_currency;
+      END IF;
+
+      -- Detect explicit unit (using Postgres word boundaries \m / \M; reject conflicting units)
+      IF v_price_text ~* '(per\s+person|/\s*person\M|\mpp\M)' THEN
         v_price_unit := 'per_person';
-      ELSIF v_price_text ~* '(per\s+rider|/\s*rider)' THEN
+        v_unit_match_count := v_unit_match_count + 1;
+      END IF;
+      IF v_price_text ~* '(per\s+rider|/\s*rider\M)' THEN
         v_price_unit := 'per_rider';
-      ELSIF v_price_text ~* '(per\s+group|/\s*group)' THEN
+        v_unit_match_count := v_unit_match_count + 1;
+      END IF;
+      IF v_price_text ~* '(per\s+group|/\s*group\M)' THEN
         v_price_unit := 'per_group';
-      ELSIF v_price_text ~* '(per\s+day|/\s*day)' THEN
+        v_unit_match_count := v_unit_match_count + 1;
+      END IF;
+      IF v_price_text ~* '(per\s+day|/\s*day\M)' THEN
         v_price_unit := 'per_day';
+        v_unit_match_count := v_unit_match_count + 1;
       END IF;
 
-      -- Reject range / multi-band strings (e.g. "From $575 to $770", "€ 120 – 3 pers. € 165")
+      IF v_unit_match_count <> 1 THEN
+        v_price_unit := NULL;
+      END IF;
+
+      -- Extract numeric tokens; reject ranges, multi-band strings, and ambiguous separator grouping
+      -- (e.g. European decimal comma "12,50" or dot thousands "1.250" stay in price_note).
       SELECT array_agg(m[1])
         INTO v_numbers
         FROM regexp_matches(v_price_text, '(\d+(?:[.,]\d+)*)', 'g') AS m;
@@ -235,13 +408,19 @@ BEGIN
       IF array_length(v_numbers, 1) = 1
          AND v_norm_currency IS NOT NULL
          AND v_price_unit IS NOT NULL
-         AND v_price_text !~* '(\bto\b|[–—-])\s*[\$€£฿₫]?\s*\d'
+         AND v_price_text !~* '(\mto\M|[–—-])\s*(?:US\$|[\$€£฿₫])?\s*\d'
       THEN
-        v_cleaned_price := replace(v_numbers[1], ',', '');
-        IF v_cleaned_price ~ '^\d+(?:\.\d{1,2})?$' AND v_cleaned_price::NUMERIC > 0 THEN
-          v_price_amount := v_cleaned_price::NUMERIC(12,2);
-          v_price_is_from := (v_price_text ~* '^\s*(starting\s+from|from|desde)\b');
-          v_has_structured_price := true;
+        v_raw_number := v_numbers[1];
+        -- Accept ONLY:
+        --   1) Plain integer or dot-decimal with 1-2 fractional digits: 120, 12.5, 12.50
+        --   2) Standard comma-grouped thousands (3 digits per group), optional 1-2 dot decimals: 1,480, 1,480.50
+        IF v_raw_number ~ '^(?:\d+(?:\.\d{1,2})?|\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?)$' THEN
+          v_cleaned_price := replace(v_raw_number, ',', '');
+          IF v_cleaned_price::NUMERIC > 0 THEN
+            v_price_amount := v_cleaned_price::NUMERIC(12,2);
+            v_price_is_from := (v_price_text ~* '^\s*(starting\s+from|starting\s+at|from|desde)\M');
+            v_has_structured_price := true;
+          END IF;
         END IF;
       END IF;
 
@@ -326,3 +505,9 @@ BEGIN
     v_source_count, v_inserted_tours, v_active_tours, v_draft_tours, v_inserted_prices, v_skipped_existing;
 END;
 $$;
+
+-- Enforce read-only soak on legacy public.rental_shop_tours (retained for 14 days before drop)
+REVOKE INSERT, UPDATE, DELETE ON public.rental_shop_tours FROM PUBLIC, anon, authenticated;
+DROP POLICY IF EXISTS "Allow admins to create rental shop tours" ON public.rental_shop_tours;
+DROP POLICY IF EXISTS "Allow admins to update rental shop tours" ON public.rental_shop_tours;
+DROP POLICY IF EXISTS "Allow admins to delete rental shop tours" ON public.rental_shop_tours;

@@ -202,6 +202,7 @@ export interface SaveTourWithPricingInput extends Partial<TourSaveInput> {
   id?: string;
   shop_id?: string;
   name?: string;
+  expected_updated_at?: string;
   prices?: TourPriceInput[];
   extras?: TourExtraInput[];
 }
@@ -390,9 +391,11 @@ export const tourService = {
       tours = tours.filter((t: AdminTourRecord) => isTourPubliclyEligible(t));
     }
 
+    // Public visibility gate (including active shop & pricing) is enforced in SQL by RLS
+    // before pagination, so PostgREST's exact `count` reflects the real filtered total.
     return {
       tours,
-      total: filters.publicOnly ? tours.length : (count ?? tours.length),
+      total: typeof count === 'number' ? count : tours.length,
     };
   },
 
@@ -487,38 +490,99 @@ export const tourService = {
 
     const validated = parsed.data;
 
-    // Duplicate normalized name check within shop
-    const { data: siblingTours, error: siblingErr } = await (admin.from('tours') as any)
-      .select('id, name')
-      .eq('shop_id', shopId);
+    // Duplicate normalized name check within shop (on create or when name is explicitly changed)
+    if (!existing || input.name !== undefined) {
+      const { data: siblingTours, error: siblingErr } = await (admin.from('tours') as any)
+        .select('id, name')
+        .eq('shop_id', shopId);
 
-    if (siblingErr) {
-      throw new TourServiceError(`Failed to verify tour uniqueness: ${siblingErr.message}`, 500);
-    }
+      if (siblingErr) {
+        throw new TourServiceError(`Failed to verify tour uniqueness: ${siblingErr.message}`, 500);
+      }
 
-    const targetNormName = normalizeTourNameKey(validated.name);
-    const duplicateName = (siblingTours || []).find(
-      (t: any) => t.id !== existing?.id && normalizeTourNameKey(String(t.name || '')) === targetNormName
-    );
-    if (duplicateName) {
-      throw new TourServiceError(
-        `A tour named "${validated.name}" already exists for this shop`,
-        409
+      const targetNormName = normalizeTourNameKey(validated.name);
+      const duplicateName = (siblingTours || []).find(
+        (t: any) =>
+          t.id !== existing?.id && normalizeTourNameKey(String(t.name || '')) === targetNormName
       );
+      if (duplicateName) {
+        throw new TourServiceError(
+          `A tour named "${validated.name}" already exists for this shop`,
+          409
+        );
+      }
     }
-
-    const resolvedSlug =
-      validated.slug && validated.slug.length > 0
-        ? validated.slug
-        : existing?.slug || (await generateUniqueTourSlug(shop.slug, validated.name, existing?.id));
 
     const { prices, extras, ...tourFields } = validated;
-    const rpcTourPayload = {
-      ...(existing ? { id: existing.id } : {}),
-      ...tourFields,
-      shop_id: shopId,
-      slug: resolvedSlug,
-    };
+
+    let rpcTourPayload: Record<string, unknown>;
+    if (existing) {
+      // On PATCH/update, send ONLY explicitly patched fields plus id & shop_id so untouched
+      // columns are preserved by save_tour_with_pricing and cannot clobber concurrent edits.
+      rpcTourPayload = {
+        id: existing.id,
+        shop_id: shopId,
+      };
+      if (input.expected_updated_at !== undefined) {
+        rpcTourPayload.expected_updated_at = input.expected_updated_at;
+      }
+      const patchableFields: Array<keyof typeof tourFields> = [
+        'slug',
+        'name',
+        'summary',
+        'description',
+        'status',
+        'source_url',
+        'source_name',
+        'bike_included',
+        'tour_type',
+        'riding',
+        'style',
+        'duration_days',
+        'duration_nights',
+        'duration_hours',
+        'duration_text',
+        'distance_km',
+        'group_min',
+        'group_max',
+        'difficulty',
+        'languages',
+        'start_city_id',
+        'end_city_id',
+        'best_season',
+        'included',
+        'excluded',
+        'highlights',
+        'itinerary',
+        'images',
+        'booking_url',
+        'booking_mode',
+        'price_note',
+        'last_crawled_at',
+      ];
+      for (const field of patchableFields) {
+        if (input[field as keyof SaveTourWithPricingInput] !== undefined) {
+          rpcTourPayload[field] = tourFields[field];
+        }
+      }
+      if (
+        input.slug !== undefined &&
+        (!validated.slug || validated.slug.length === 0)
+      ) {
+        delete rpcTourPayload.slug;
+      }
+    } else {
+      const resolvedSlug =
+        validated.slug && validated.slug.length > 0
+          ? validated.slug
+          : await generateUniqueTourSlug(shop.slug, validated.name);
+
+      rpcTourPayload = {
+        ...tourFields,
+        shop_id: shopId,
+        slug: resolvedSlug,
+      };
+    }
 
     const rpcPricesPayload =
       prices !== undefined
@@ -546,8 +610,17 @@ export const tourService = {
     );
 
     if (rpcError) {
-      if (rpcError.code === '23505') {
-        throw new TourServiceError(rpcError.message || 'Duplicate tour constraint violation', 409);
+      if (rpcError.code === '23505' || rpcError.code === '40001') {
+        throw new TourServiceError(
+          rpcError.message || 'Tour conflict or stale write detected',
+          409
+        );
+      }
+      if (rpcError.code === 'P0002') {
+        throw new TourServiceError(rpcError.message || 'Tour not found', 404);
+      }
+      if (rpcError.code === '42501') {
+        throw new TourServiceError(rpcError.message || 'Tour does not belong to shop', 403);
       }
       if (rpcError.code === '23514' || rpcError.code === '22P02') {
         throw new TourServiceError(rpcError.message || 'Invalid tour data', 400);
@@ -666,7 +739,10 @@ export const tourService = {
       query = query.lte('created_at', `${filters.to}T23:59:59.999Z`);
     }
 
-    query = query.order('created_at', { ascending: false }).range(offset, offset + limit - 1);
+    query = query
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false })
+      .range(offset, offset + limit - 1);
 
     const [listRes, newCountRes] = await Promise.all([
       query,
@@ -695,6 +771,49 @@ export const tourService = {
       leads,
       total: listRes.count ?? leads.length,
       newCount: newCountRes?.count ?? 0,
+    };
+  },
+
+  async getTourLeadById(leadId: string): Promise<AdminTourLeadRecord | null> {
+    const admin = getSupabaseAdmin();
+    const { data, error } = await (admin.from('tour_leads') as any)
+      .select(
+        `
+          *,
+          rental_shops (
+            id,
+            provider_name,
+            slug,
+            cities (
+              name,
+              provinces (
+                name,
+                countries (name)
+              )
+            )
+          ),
+          tours (
+            id,
+            slug
+          )
+        `
+      )
+      .eq('id', leadId)
+      .maybeSingle();
+
+    if (error) {
+      throw new TourServiceError(`Failed to fetch tour lead: ${error.message}`, 500);
+    }
+    if (!data) return null;
+
+    const shop = data.rental_shops;
+    const tour = data.tours;
+    const { rental_shops: _rs, tours: _t, ...rest } = data;
+    return {
+      ...rest,
+      shop_name: shop?.provider_name ?? null,
+      shop_url: shop?.slug ? getShopUrl(shop) : null,
+      tour_slug: tour?.slug ?? null,
     };
   },
 

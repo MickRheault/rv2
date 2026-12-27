@@ -1342,7 +1342,7 @@ async function validateTourItemsForShop(
 ): Promise<void> {
   if (tourItems.length === 0) return;
 
-  // Verify shop exists
+  // Verify shop exists (treat lookup errors as failures)
   const shopTable = supabase.from?.('rental_shops');
   if (shopTable && typeof shopTable.select === 'function') {
     const shopQuery = shopTable.select('id, slug').eq('id', shopId);
@@ -1352,23 +1352,32 @@ async function validateTourItemsForShop(
         : typeof shopQuery?.single === 'function'
           ? await shopQuery.single()
           : null;
-    if (shopRes && !shopRes.error && !shopRes.data) {
+    if (shopRes?.error) {
+      throw new Error(
+        `Failed to verify shop '${shopId}' for tour proposal: ${shopRes.error.message || 'lookup error'}`
+      );
+    }
+    if (shopRes && !shopRes.data) {
       throw new ProposalItemValidationError(`Unknown shop_id '${shopId}' for tour proposal.`);
     }
   }
 
-  // Load existing tours for this shop to check normalized name collisions and ownership
+  // Load existing tours for this shop to check normalized name collisions and ownership.
+  // Treat any lookup error as a failure rather than proceeding with an empty list.
   const toursTable = supabase.from?.('tours');
-  let existingTours: any[] = [];
-  if (toursTable && typeof toursTable.select === 'function') {
-    const q = toursTable
-      .select('id, shop_id, slug, name, status, duration_days, duration_hours, booking_mode, booking_url')
-      .eq('shop_id', shopId);
-    const res = q && typeof q.then === 'function' ? await q : null;
-    if (Array.isArray(res?.data)) {
-      existingTours = res.data;
-    }
+  if (!toursTable || typeof toursTable.select !== 'function') {
+    throw new Error(`Failed to verify existing tours for shop '${shopId}': tours table unavailable.`);
   }
+  const q = toursTable
+    .select('id, shop_id, slug, name, status, duration_days, duration_hours, booking_mode, booking_url')
+    .eq('shop_id', shopId);
+  const res = q && typeof q.then === 'function' ? await q : null;
+  if (!res || res.error) {
+    throw new Error(
+      `Failed to verify tour ownership for shop '${shopId}': ${res?.error?.message || 'lookup error'}`
+    );
+  }
+  const existingTours: any[] = Array.isArray(res.data) ? res.data : [];
 
   const existingById = new Map<string, any>(existingTours.map((t) => [t.id, t]));
   const seenNormalizedNames = new Set<string>();
@@ -1377,21 +1386,19 @@ async function validateTourItemsForShop(
     const item = tourItems[idx];
     const proposed = item.proposed_data || {};
 
-    if ((item.action === 'update' || item.action === 'delist') && item.entity_id) {
-      const liveTour = existingById.get(item.entity_id);
-      if (existingTours.length > 0 && !liveTour) {
-        // Double check if tour exists on another shop
-        const otherRes = await (supabase.from('tours') as any)
-          ?.select?.('id, shop_id')
-          ?.eq?.('id', item.entity_id)
-          ?.maybeSingle?.();
-        if (otherRes?.data && otherRes.data.shop_id !== shopId) {
-          throw new ProposalItemValidationError(
-            `Tour entityId '${item.entity_id}' does not belong to shop '${shopId}'.`
-          );
-        }
+    if (item.action === 'update' || item.action === 'delist') {
+      if (!item.entity_id) {
+        throw new ProposalItemValidationError(
+          `Tour item at index ${idx}: action '${item.action}' requires a target tour entity_id.`
+        );
       }
-      if (item.action === 'update' && liveTour) {
+      const liveTour = existingById.get(item.entity_id);
+      if (!liveTour || liveTour.shop_id !== shopId) {
+        throw new ProposalItemValidationError(
+          `Tour entityId '${item.entity_id}' was not found for shop '${shopId}' (missing target or belongs to another shop).`
+        );
+      }
+      if (item.action === 'update') {
         const effectiveStatus = proposed.status ?? liveTour.status;
         const effectiveDays =
           proposed.duration_days !== undefined ? proposed.duration_days : liveTour.duration_days;
@@ -4276,12 +4283,19 @@ export class ChangeProposalService {
             `Item ${itemLabel}: action '${item.action}' requires a target tour entity_id.`
           );
         }
-        normalizeTourProposalPayload(
+        const normalizedTour = normalizeTourProposalPayload(
           (item.proposed_data as Record<string, any>) || {},
           item.action as ProposalAction,
           itemLabel,
           proposal.shop_id
         );
+        await validateTourItemsForShop(supabase, proposal.shop_id, [
+          {
+            action: item.action as ProposalAction,
+            entity_id: item.entity_id ?? null,
+            proposed_data: normalizedTour,
+          },
+        ]);
       }
       if (item.entity_type === 'motorcycle') {
         const itemLabel = `'${item.id}'${item.entity_id ? ` (${item.entity_id})` : ''}`;
@@ -5277,10 +5291,16 @@ export class ChangeProposalService {
               `Item ${itemLabel}: delist requires a target tour entity_id.`
             );
           }
-          const { data: liveTour } = await (supabase.from('tours') as any)
+          const { data: liveTour, error: liveTourErr } = await (supabase.from('tours') as any)
             .select('id, shop_id, status')
             .eq('id', item.entity_id)
             .maybeSingle();
+
+          if (liveTourErr) {
+            throw new Error(
+              `Failed to verify tour ownership for '${item.entity_id}': ${liveTourErr.message}`
+            );
+          }
 
           if (!liveTour || liveTour.shop_id !== proposal.shop_id) {
             throw new ProposalItemValidationError(
@@ -5289,18 +5309,27 @@ export class ChangeProposalService {
           }
 
           const prevStatus = liveTour.status;
-          const { error: delistErr } = await (supabase.from('tours') as any)
+          const delistUpdateQuery = (supabase.from('tours') as any)
             .update({ status: 'unavailable' })
             .eq('id', item.entity_id);
+          const { error: delistErr } =
+            typeof delistUpdateQuery?.eq === 'function'
+              ? await delistUpdateQuery.eq('shop_id', proposal.shop_id)
+              : await delistUpdateQuery;
           if (delistErr) {
             throw new Error(`Failed to soft-delist tour '${item.entity_id}': ${delistErr.message}`);
           }
 
           itemCompensation = async () => {
             try {
-              await (supabase.from('tours') as any)
+              const compQuery = (supabase.from('tours') as any)
                 ?.update?.({ status: prevStatus })
                 ?.eq?.('id', item.entity_id);
+              if (typeof compQuery?.eq === 'function') {
+                await compQuery.eq('shop_id', proposal.shop_id);
+              } else {
+                await compQuery;
+              }
             } catch {
               // Best-effort rollback
             }

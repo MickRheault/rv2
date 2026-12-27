@@ -65,8 +65,10 @@ export default function ShopCard({
   const businessStatus = shop.business_statuses
   const isVerified = businessStatus?.status_code === 'verified' || businessStatus?.status_code === 'active'
   
-  // Get services (display-gated eligible tours)
+  // Get services (display-gated eligible tours or pre-computed tour_count badge)
   const tours = (shop.tours || []).filter((tour) => isTourPubliclyEligible(tour))
+  const tourCount = typeof shop.tour_count === 'number' ? shop.tour_count : tours.length
+  const allToursGuided = tours.length > 0 && tours.every((t) => t.tour_type === 'guided')
   const serviceLocations = shop.rental_shop_service_locations || []
   const inclusions = shop.rental_shop_inclusions || []
 
@@ -251,7 +253,7 @@ export default function ShopCard({
 
         <CardContent className={clsx('space-y-3', compact ? 'p-3 pt-0' : 'p-4 pt-0')}>
           {/* Motorcycle count & tour badge - prominent display */}
-          {((shop.motorcycle_count !== undefined && shop.motorcycle_count > 0) || tours.length > 0) && (
+          {((shop.motorcycle_count !== undefined && shop.motorcycle_count > 0) || tourCount > 0) && (
             <div className="flex items-center flex-wrap gap-2">
               {shop.motorcycle_count !== undefined && shop.motorcycle_count > 0 && (
                 <div className="flex items-center gap-2">
@@ -263,11 +265,11 @@ export default function ShopCard({
                   </span>
                 </div>
               )}
-              {tours.length > 0 && !compact && (
+              {tourCount > 0 && !compact && (
                 <Badge variant="info" size="sm">
-                  {tours.every((t) => t.tour_type === 'guided')
-                    ? `Guided tours · ${tours.length}`
-                    : `Tours · ${tours.length}`}
+                  {allToursGuided
+                    ? `Guided tours · ${tourCount}`
+                    : `Tours · ${tourCount}`}
                 </Badge>
               )}
             </div>
@@ -341,13 +343,13 @@ export default function ShopCard({
           {/* Services and Inclusions removed per design update */}
 
           {/* Compact view summary */}
-          {compact && (inclusions.length > 0 || tours.length > 0) && (
+          {compact && (inclusions.length > 0 || tourCount > 0) && (
             <div className="flex items-center space-x-3 text-xs text-gray-500">
               {inclusions.length > 0 && (
                 <span>{inclusions.length} inclusions</span>
               )}
-              {tours.length > 0 && (
-                <span>{tours.length} tours</span>
+              {tourCount > 0 && (
+                <span>{tourCount} tours</span>
               )}
               {serviceLocations.length > 1 && (
                 <span>Multiple locations</span>

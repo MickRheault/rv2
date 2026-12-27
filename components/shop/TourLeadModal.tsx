@@ -64,12 +64,22 @@ export default function TourLeadModal({
   const [submitted, setSubmitted] = useState(false);
 
   const submittingRef = useRef(false);
+  const sessionIdRef = useRef(0);
   const dialogRef = useRef<HTMLDivElement>(null);
   const previouslyFocusedRef = useRef<HTMLElement | null>(null);
 
-  // Reset form state when modal opens for a tour
+  const handleRequestClose = () => {
+    if (submittingRef.current) return;
+    onClose();
+  };
+
+  // Start a new isolated modal session whenever the modal opens, closes, or switches tour
+  const tourId = tour?.id ?? null;
   useEffect(() => {
-    if (isOpen && tour) {
+    sessionIdRef.current += 1;
+    submittingRef.current = false;
+
+    if (isOpen && tourId) {
       setRequestedDate('');
       setRiders('1');
       setName('');
@@ -82,11 +92,15 @@ export default function TourLeadModal({
       setSubmitError(null);
       setSubmitting(false);
       setSubmitted(false);
-      submittingRef.current = false;
     }
-  }, [isOpen, tour]);
 
-  // Escape-to-close, focus trap, body scroll lock, and focus restoration
+    return () => {
+      sessionIdRef.current += 1;
+      submittingRef.current = false;
+    };
+  }, [isOpen, tourId]);
+
+  // Escape-to-close (locked while submitting), focus trap, body scroll lock, and focus restoration
   useEffect(() => {
     if (!isOpen) return;
 
@@ -113,7 +127,9 @@ export default function TourLeadModal({
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
-        onClose();
+        if (!submittingRef.current) {
+          onClose();
+        }
         return;
       }
 
@@ -208,6 +224,8 @@ export default function TourLeadModal({
       return;
     }
 
+    const requestSessionId = sessionIdRef.current;
+    const requestTourId = tour.id;
     submittingRef.current = true;
     setSubmitting(true);
 
@@ -217,7 +235,7 @@ export default function TourLeadModal({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          tour_id: tour.id,
+          tour_id: requestTourId,
           shop_id: shop.id,
           requested_date: requestedDate,
           riders: ridersNum,
@@ -232,6 +250,11 @@ export default function TourLeadModal({
       });
 
       const data = await response.json().catch(() => ({}));
+
+      // Ignore stale completion if modal was closed or switched to another tour
+      if (sessionIdRef.current !== requestSessionId) {
+        return;
+      }
 
       if (!response.ok) {
         if (data?.details && typeof data.details === 'object') {
@@ -249,7 +272,7 @@ export default function TourLeadModal({
 
       if (response.status === 201) {
         trackEvents.tourLeadSubmit({
-          tourId: tour.id,
+          tourId: requestTourId,
           shopId: shop.id,
           riders: ridersNum,
           placement: 'tour_lead_modal',
@@ -258,10 +281,15 @@ export default function TourLeadModal({
 
       setSubmitted(true);
     } catch {
+      if (sessionIdRef.current !== requestSessionId) {
+        return;
+      }
       setSubmitError('Network error while sending your request. Please try again.');
     } finally {
-      submittingRef.current = false;
-      setSubmitting(false);
+      if (sessionIdRef.current === requestSessionId) {
+        submittingRef.current = false;
+        setSubmitting(false);
+      }
     }
   };
 
@@ -269,7 +297,7 @@ export default function TourLeadModal({
     <div className="fixed inset-0 z-50 overflow-y-auto">
       <div
         className="fixed inset-0 bg-black/50 backdrop-blur-sm"
-        onClick={onClose}
+        onClick={handleRequestClose}
         aria-hidden="true"
       />
       <div className="flex min-h-full items-start justify-center px-4 py-10 sm:py-16">
@@ -291,9 +319,10 @@ export default function TourLeadModal({
             </div>
             <button
               type="button"
-              onClick={onClose}
+              onClick={handleRequestClose}
+              disabled={submitting}
               aria-label="Close booking dialog"
-              className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-gray-500 hover:text-gray-700 hover:bg-gray-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+              className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-gray-500 hover:text-gray-700 hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
             >
               <XMarkIcon className="w-5 h-5" aria-hidden="true" />
             </button>
@@ -506,7 +535,7 @@ export default function TourLeadModal({
                   <Button
                     type="button"
                     variant="outline"
-                    onClick={onClose}
+                    onClick={handleRequestClose}
                     disabled={submitting}
                     className="min-h-[44px]"
                   >

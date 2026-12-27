@@ -1,9 +1,13 @@
 /**
  * @deprecated Legacy flat `rental_shop_tours` service retained read-only during the 14-day soak
- * after migrating to `public.tours` + `public.tour_prices`. Use `services/tours.ts` instead.
+ * after migrating to `public.tours` + `public.tour_prices`. All write mutations are disabled and
+ * throw an error; use `services/tours.ts` (`tourService`) instead.
  */
 import { Database } from '@/lib/supabase/database.types'
 import { supabase } from '@/lib/supabase/client'
+
+const READ_ONLY_SOAK_ERROR =
+  'Legacy rental_shop_tours writes are disabled during the read-only soak; use tourService in services/tours.ts instead.'
 
 export type RentalShopTour = Database['public']['Tables']['rental_shop_tours']['Row']
 export type RentalShopTourInsert = Database['public']['Tables']['rental_shop_tours']['Insert']
@@ -79,119 +83,27 @@ export const rentalShopTourService = {
     return data || []
   },
 
-  // Add a new tour
-  async addTour(tour: RentalShopTourInsert): Promise<RentalShopTour> {
-    // Validate required fields
-    if (!tour.shop_id || !tour.name) {
-      throw new Error('Shop ID and tour name are required')
-    }
-
-    // Validate tour name is not empty after trimming
-    if (!tour.name.trim()) {
-      throw new Error('Tour name cannot be empty')
-    }
-
-    // Validate distance if provided
-    if (tour.distance_km !== undefined && tour.distance_km !== null && tour.distance_km < 0) {
-      throw new Error('Distance must be a positive number')
-    }
-
-    const { data, error } = await supabase
-      .from('rental_shop_tours')
-      .insert([tour] as any)
-      .select()
-      .single()
-
-    if (error) {
-      console.error('Error adding tour:', error)
-      throw error
-    }
-
-    return data
+  // Disabled during read-only soak
+  async addTour(_tour: RentalShopTourInsert): Promise<RentalShopTour> {
+    throw new Error(READ_ONLY_SOAK_ERROR)
   },
 
-  // Update an existing tour
-  async updateTour(tourId: string, updates: RentalShopTourUpdate): Promise<RentalShopTour> {
-    // Validate tour name if being updated
-    if (updates.name !== undefined && !updates.name.trim()) {
-      throw new Error('Tour name cannot be empty')
-    }
-
-    // Validate distance if provided
-    if (updates.distance_km !== undefined && updates.distance_km !== null && updates.distance_km < 0) {
-      throw new Error('Distance must be a positive number')
-    }
-
-    const { data, error } = await (supabase.from('rental_shop_tours') as any)
-      .update(updates)
-      .eq('id', tourId)
-      .select()
-      .single()
-
-    if (error) {
-      console.error('Error updating tour:', error)
-      throw error
-    }
-
-    return data
+  // Disabled during read-only soak
+  async updateTour(_tourId: string, _updates: RentalShopTourUpdate): Promise<RentalShopTour> {
+    throw new Error(READ_ONLY_SOAK_ERROR)
   },
 
-  // Remove a tour
-  async removeTour(tourId: string): Promise<void> {
-    const { error } = await (supabase.from('rental_shop_tours') as any)
-      .delete()
-      .eq('id', tourId)
-
-    if (error) {
-      console.error('Error removing tour:', error)
-      throw error
-    }
+  // Disabled during read-only soak
+  async removeTour(_tourId: string): Promise<void> {
+    throw new Error(READ_ONLY_SOAK_ERROR)
   },
 
-  // Bulk update all tours for a shop (replace existing)
-  async updateAllToursForShop(shopId: string, tours: Omit<RentalShopTourInsert, 'shop_id'>[]): Promise<RentalShopTour[]> {
-    // Start a transaction by deleting existing tours and inserting new ones
-    const { error: deleteError } = await (supabase.from('rental_shop_tours') as any)
-      .delete()
-      .eq('shop_id', shopId)
-
-    if (deleteError) {
-      console.error('Error deleting existing tours:', deleteError)
-      throw deleteError
-    }
-
-    // If no tours to insert, return empty array
-    if (tours.length === 0) {
-      return []
-    }
-
-    // Add shop_id to all tours
-    const toursWithShopId = tours.map(tour => ({
-      ...tour,
-      shop_id: shopId
-    }))
-
-    // Validate all tours
-    for (const tour of toursWithShopId) {
-      if (!tour.name.trim()) {
-        throw new Error('All tour names must be provided')
-      }
-      if (tour.distance_km !== undefined && tour.distance_km !== null && tour.distance_km < 0) {
-        throw new Error('All distances must be positive numbers')
-      }
-    }
-
-    const { data, error } = await supabase
-      .from('rental_shop_tours')
-      .insert(toursWithShopId as any)
-      .select()
-
-    if (error) {
-      console.error('Error inserting new tours:', error)
-      throw error
-    }
-
-    return data || []
+  // Disabled during read-only soak
+  async updateAllToursForShop(
+    _shopId: string,
+    _tours: Omit<RentalShopTourInsert, 'shop_id'>[]
+  ): Promise<RentalShopTour[]> {
+    throw new Error(READ_ONLY_SOAK_ERROR)
   },
 
   // Get tour suggestions
@@ -199,18 +111,13 @@ export const rentalShopTourService = {
     return tourSuggestions
   },
 
-  // Apply tour suggestions to a shop
-  async applySuggestedTours(shopId: string, suggestions: TourSuggestion[], currency: string = 'USD'): Promise<RentalShopTour[]> {
-    const tours = suggestions.map(suggestion => ({
-      shop_id: shopId,
-      name: suggestion.name,
-      duration_text: suggestion.duration_text,
-      distance_km: suggestion.distance_km || null,
-      price_text: suggestion.price_text || null,
-      currency: currency
-    }))
-
-    return this.updateAllToursForShop(shopId, tours)
+  // Disabled during read-only soak
+  async applySuggestedTours(
+    _shopId: string,
+    _suggestions: TourSuggestion[],
+    _currency: string = 'USD'
+  ): Promise<RentalShopTour[]> {
+    throw new Error(READ_ONLY_SOAK_ERROR)
   },
 
   // Validate tour data

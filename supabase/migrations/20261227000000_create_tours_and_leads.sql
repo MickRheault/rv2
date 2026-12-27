@@ -210,11 +210,127 @@ CREATE INDEX IF NOT EXISTS idx_tour_leads_status_created
 CREATE INDEX IF NOT EXISTS idx_tour_leads_tour_created
   ON public.tour_leads (tour_id, created_at DESC);
 
+CREATE INDEX IF NOT EXISTS idx_tour_leads_dedupe_lookup
+  ON public.tour_leads (tour_id, lower(btrim(email)), requested_date, created_at DESC);
+
 DROP TRIGGER IF EXISTS trg_tour_leads_updated_at ON public.tour_leads;
 CREATE TRIGGER trg_tour_leads_updated_at
   BEFORE UPDATE ON public.tour_leads
   FOR EACH ROW
   EXECUTE FUNCTION public.tour_child_set_updated_at();
+
+-- ============================================================================
+-- 4.1 Atomic Tour Lead Submission & Duplicate Suppression RPC
+--     Serializes concurrent submissions for the same (tour_id, email, requested_date)
+--     using a transaction-scoped advisory lock so simultaneous submits cannot both
+--     insert and double-notify Discord.
+-- ============================================================================
+CREATE OR REPLACE FUNCTION public.submit_tour_lead(
+  p_lead JSONB,
+  p_dedupe_window_seconds INTEGER DEFAULT 600
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_tour_id UUID;
+  v_shop_id UUID;
+  v_requested_date DATE;
+  v_email TEXT;
+  v_normalized_email TEXT;
+  v_dedupe_key TEXT;
+  v_existing_id UUID;
+  v_inserted_id UUID;
+  v_window_secs INTEGER := GREATEST(COALESCE(p_dedupe_window_seconds, 600), 1);
+BEGIN
+  IF COALESCE(auth.role(), '') <> 'service_role' THEN
+    RAISE EXCEPTION 'Unauthorized: service_role required';
+  END IF;
+
+  IF p_lead IS NULL OR jsonb_typeof(p_lead) <> 'object' THEN
+    RAISE EXCEPTION 'p_lead must be a JSON object';
+  END IF;
+
+  v_tour_id := (p_lead->>'tour_id')::UUID;
+  v_shop_id := (p_lead->>'shop_id')::UUID;
+  v_requested_date := (p_lead->>'requested_date')::DATE;
+  v_email := btrim(COALESCE(p_lead->>'email', ''));
+  v_normalized_email := lower(v_email);
+
+  IF v_tour_id IS NULL OR v_shop_id IS NULL OR v_requested_date IS NULL OR v_normalized_email = '' THEN
+    RAISE EXCEPTION 'tour_id, shop_id, requested_date, and email are required';
+  END IF;
+
+  -- Serialize concurrent requests for the same (tour_id, normalized_email, requested_date)
+  v_dedupe_key := v_tour_id::TEXT || '|' || v_normalized_email || '|' || v_requested_date::TEXT;
+  PERFORM pg_advisory_xact_lock(hashtext(v_dedupe_key));
+
+  SELECT tl.id
+    INTO v_existing_id
+    FROM public.tour_leads tl
+   WHERE tl.tour_id = v_tour_id
+     AND lower(btrim(tl.email)) = v_normalized_email
+     AND tl.requested_date = v_requested_date
+     AND tl.created_at >= now() - make_interval(secs => v_window_secs)
+   ORDER BY tl.created_at DESC
+   LIMIT 1;
+
+  IF v_existing_id IS NOT NULL THEN
+    RETURN jsonb_build_object(
+      'inserted', false,
+      'duplicate', true,
+      'id', v_existing_id
+    );
+  END IF;
+
+  INSERT INTO public.tour_leads (
+    tour_id,
+    shop_id,
+    tour_name_snapshot,
+    requested_date,
+    riders,
+    name,
+    email,
+    phone,
+    message,
+    status,
+    source_page,
+    consented,
+    ip_hash,
+    user_agent,
+    notification_status
+  )
+  VALUES (
+    v_tour_id,
+    v_shop_id,
+    btrim(p_lead->>'tour_name_snapshot'),
+    v_requested_date,
+    (p_lead->>'riders')::SMALLINT,
+    btrim(p_lead->>'name'),
+    v_email,
+    NULLIF(btrim(COALESCE(p_lead->>'phone', '')), ''),
+    NULLIF(btrim(COALESCE(p_lead->>'message', '')), ''),
+    COALESCE(NULLIF(p_lead->>'status', ''), 'new'),
+    btrim(p_lead->>'source_page'),
+    COALESCE((p_lead->>'consented')::BOOLEAN, false),
+    btrim(p_lead->>'ip_hash'),
+    NULLIF(p_lead->>'user_agent', ''),
+    COALESCE(NULLIF(p_lead->>'notification_status', ''), 'pending')
+  )
+  RETURNING id INTO v_inserted_id;
+
+  RETURN jsonb_build_object(
+    'inserted', true,
+    'duplicate', false,
+    'id', v_inserted_id
+  );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.submit_tour_lead(JSONB, INTEGER) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.submit_tour_lead(JSONB, INTEGER) TO service_role;
 
 -- ============================================================================
 -- 5. Atomic Write RPC: public.save_tour_with_pricing
@@ -232,7 +348,9 @@ AS $$
 DECLARE
   v_tour_id UUID;
   v_shop_id UUID;
+  v_expected_updated_at TIMESTAMPTZ;
   v_is_update BOOLEAN := false;
+  v_existing_row public.tours%ROWTYPE;
   v_price JSONB;
   v_extra JSONB;
   v_idx INT;
@@ -255,12 +373,47 @@ BEGIN
     ELSE NULL
   END;
 
-  IF v_tour_id IS NOT NULL AND EXISTS (SELECT 1 FROM public.tours WHERE id = v_tour_id) THEN
+  v_shop_id := CASE
+    WHEN p_tour ? 'shop_id' AND NULLIF(btrim(COALESCE(p_tour->>'shop_id', '')), '') IS NOT NULL
+      THEN (p_tour->>'shop_id')::UUID
+    ELSE NULL
+  END;
+
+  v_expected_updated_at := CASE
+    WHEN p_tour ? 'expected_updated_at' AND NULLIF(btrim(COALESCE(p_tour->>'expected_updated_at', '')), '') IS NOT NULL
+      THEN (p_tour->>'expected_updated_at')::TIMESTAMPTZ
+    ELSE NULL
+  END;
+
+  -- When an id is provided, require a matching existing row (and matching shop_id when supplied)
+  -- so a missing update target can never silently become an insert or cross-shop write.
+  IF v_tour_id IS NOT NULL THEN
+    SELECT *
+      INTO v_existing_row
+      FROM public.tours
+     WHERE id = v_tour_id
+     FOR UPDATE;
+
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'Tour % not found for update', v_tour_id
+        USING ERRCODE = 'P0002';
+    END IF;
+
+    IF v_shop_id IS NOT NULL AND v_existing_row.shop_id <> v_shop_id THEN
+      RAISE EXCEPTION 'Tour % does not belong to shop %', v_tour_id, v_shop_id
+        USING ERRCODE = '42501';
+    END IF;
+
+    IF v_expected_updated_at IS NOT NULL AND v_existing_row.updated_at IS DISTINCT FROM v_expected_updated_at THEN
+      RAISE EXCEPTION 'Stale tour write for %: expected updated_at %, found %',
+        v_tour_id, v_expected_updated_at, v_existing_row.updated_at
+        USING ERRCODE = '40001';
+    END IF;
+
     v_is_update := true;
   END IF;
 
   IF NOT v_is_update THEN
-    v_shop_id := (p_tour->>'shop_id')::UUID;
     IF v_shop_id IS NULL THEN
       RAISE EXCEPTION 'shop_id is required when creating a tour';
     END IF;
@@ -461,7 +614,13 @@ BEGIN
         ELSE NULL
       END
     WHERE id = v_tour_id
+      AND (v_shop_id IS NULL OR shop_id = v_shop_id)
     RETURNING * INTO v_tour_row;
+
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'Tour % not found for shop %', v_tour_id, v_shop_id
+        USING ERRCODE = 'P0002';
+    END IF;
   END IF;
 
   IF p_prices IS NOT NULL THEN
@@ -576,6 +735,43 @@ GRANT EXECUTE ON FUNCTION public.save_tour_with_pricing(JSONB, JSONB, JSONB) TO 
 -- 6. Row Level Security & Grants
 -- ============================================================================
 
+-- Single non-recursive public visibility predicate shared by tours, tour_prices,
+-- and tour_extras policies. Runs SECURITY DEFINER with search_path pinned so
+-- PostgreSQL never triggers cyclic RLS policy expansion between parent and child
+-- tables, and enforces the active-shop business_status rule in SQL.
+CREATE OR REPLACE FUNCTION public.is_tour_publicly_visible(p_tour_id UUID)
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT EXISTS (
+    SELECT 1
+      FROM public.tours t
+      JOIN public.rental_shops rs ON rs.id = t.shop_id
+      JOIN public.business_statuses bs ON bs.id = rs.business_status_id
+     WHERE t.id = p_tour_id
+       AND lower(btrim(COALESCE(bs.status_code, ''))) IN ('operational', 'active')
+       AND t.status = 'active'
+       AND (t.duration_days IS NOT NULL OR t.duration_hours IS NOT NULL)
+       AND (
+         EXISTS (
+           SELECT 1
+             FROM public.tour_prices tp
+            WHERE tp.tour_id = t.id
+              AND tp.amount > 0
+              AND tp.currency ~ '^[A-Z]{3}$'
+         )
+         OR (t.price_note IS NOT NULL AND char_length(btrim(t.price_note)) > 0)
+         OR t.booking_mode = 'contact_only'
+       )
+  );
+$$;
+
+REVOKE ALL ON FUNCTION public.is_tour_publicly_visible(UUID) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.is_tour_publicly_visible(UUID) TO anon, authenticated, service_role;
+
 -- 6.1 public.tours
 ALTER TABLE public.tours ENABLE ROW LEVEL SECURITY;
 
@@ -589,15 +785,7 @@ CREATE POLICY "Public can read display-eligible tours"
   ON public.tours
   FOR SELECT
   TO anon, authenticated
-  USING (
-    status = 'active'
-    AND (duration_days IS NOT NULL OR duration_hours IS NOT NULL)
-    AND (
-      EXISTS (SELECT 1 FROM public.tour_prices tp WHERE tp.tour_id = tours.id)
-      OR (price_note IS NOT NULL AND char_length(btrim(price_note)) > 0)
-      OR booking_mode = 'contact_only'
-    )
-  );
+  USING (public.is_tour_publicly_visible(id));
 
 DROP POLICY IF EXISTS "Admins can read all tours" ON public.tours;
 CREATE POLICY "Admins can read all tours"
@@ -641,20 +829,7 @@ CREATE POLICY "Public can read prices for display-eligible tours"
   ON public.tour_prices
   FOR SELECT
   TO anon, authenticated
-  USING (
-    EXISTS (
-      SELECT 1
-      FROM public.tours t
-      WHERE t.id = tour_prices.tour_id
-        AND t.status = 'active'
-        AND (t.duration_days IS NOT NULL OR t.duration_hours IS NOT NULL)
-        AND (
-          EXISTS (SELECT 1 FROM public.tour_prices tp WHERE tp.tour_id = t.id)
-          OR (t.price_note IS NOT NULL AND char_length(btrim(t.price_note)) > 0)
-          OR t.booking_mode = 'contact_only'
-        )
-    )
-  );
+  USING (public.is_tour_publicly_visible(tour_id));
 
 DROP POLICY IF EXISTS "Admins can read all tour prices" ON public.tour_prices;
 CREATE POLICY "Admins can read all tour prices"
@@ -698,20 +873,7 @@ CREATE POLICY "Public can read extras for display-eligible tours"
   ON public.tour_extras
   FOR SELECT
   TO anon, authenticated
-  USING (
-    EXISTS (
-      SELECT 1
-      FROM public.tours t
-      WHERE t.id = tour_extras.tour_id
-        AND t.status = 'active'
-        AND (t.duration_days IS NOT NULL OR t.duration_hours IS NOT NULL)
-        AND (
-          EXISTS (SELECT 1 FROM public.tour_prices tp WHERE tp.tour_id = t.id)
-          OR (t.price_note IS NOT NULL AND char_length(btrim(t.price_note)) > 0)
-          OR t.booking_mode = 'contact_only'
-        )
-    )
-  );
+  USING (public.is_tour_publicly_visible(tour_id));
 
 DROP POLICY IF EXISTS "Admins can read all tour extras" ON public.tour_extras;
 CREATE POLICY "Admins can read all tour extras"

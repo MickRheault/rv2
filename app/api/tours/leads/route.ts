@@ -9,23 +9,32 @@ import {
   rateLimit,
 } from '@/lib/api/rate-limit';
 import { isShopBusinessStatusActive } from '@/services/shops';
-import { isTourPubliclyEligible } from '@/lib/tours';
+import { isTourPubliclyEligible, resolveTourBookingAction } from '@/lib/tours';
 import { tourLeadSubmissionSchema } from '@/lib/validation/tour-leads';
 import { notifyDiscordTourLead } from '@/lib/notifications/discord-tour-lead';
 
 const RATE_LIMIT_MAX = 5;
 const RATE_LIMIT_WINDOW_MS = 60 * 1000;
-const DUPLICATE_WINDOW_MS = 10 * 60 * 1000;
+const DUPLICATE_WINDOW_SECONDS = 10 * 60;
 
 const NO_STORE_HEADERS = {
   'Cache-Control': 'no-store, max-age=0',
 };
 
-function hashClientIp(clientIdentifier: string): string {
-  const secret =
-    process.env.TOUR_LEAD_IP_HASH_SECRET?.trim() ||
-    process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ||
-    'gmr-tour-lead-ip-hash-secret';
+function getTourLeadIpHashSecret(): string {
+  const secret = process.env.TOUR_LEAD_IP_HASH_SECRET?.trim();
+  if (secret) {
+    return secret;
+  }
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error(
+      'TOUR_LEAD_IP_HASH_SECRET environment variable must be configured in production'
+    );
+  }
+  return 'dev-only-gmr-tour-lead-ip-hash-secret';
+}
+
+function hashClientIp(clientIdentifier: string, secret: string): string {
   return crypto.createHmac('sha256', secret).update(clientIdentifier).digest('hex');
 }
 
@@ -83,12 +92,25 @@ export async function POST(request: NextRequest) {
   }
 
   const input = parsed.data;
+
+  // Fail fast in production if TOUR_LEAD_IP_HASH_SECRET is not configured
+  let ipHashSecret: string;
+  try {
+    ipHashSecret = getTourLeadIpHashSecret();
+  } catch (configError) {
+    console.error('Tour lead capture misconfiguration:', configError);
+    return NextResponse.json(
+      { error: 'Tour lead capture is temporarily unavailable' },
+      { status: 500, headers: { ...NO_STORE_HEADERS, ...rlHeaders } }
+    );
+  }
+
   const admin = getSupabaseAdmin();
 
   try {
     // 1. Confirm shop exists and is active
     const { data: shop, error: shopError } = await (admin.from('rental_shops') as any)
-      .select('id, provider_name, business_status_id, business_statuses ( id, status_code )')
+      .select('id, provider_name, phone, website, business_status_id, business_statuses ( id, status_code )')
       .eq('id', input.shop_id)
       .maybeSingle();
 
@@ -99,10 +121,11 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 2. Confirm tour exists, belongs to shop_id, and passes public display gate
+    // 2. Confirm tour exists, belongs to shop_id, passes public display gate,
+    //    and resolves to the request_form booking mode.
     const { data: tour, error: tourError } = await (admin.from('tours') as any)
       .select(`
-        id, shop_id, name, status, duration_days, duration_hours, price_note, booking_mode,
+        id, shop_id, name, status, duration_days, duration_hours, price_note, booking_mode, booking_url,
         tour_prices ( amount, currency )
       `)
       .eq('id', input.tour_id)
@@ -116,65 +139,79 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 3. 10-minute duplicate suppression for (tour_id, lower(email), requested_date)
-    const cutoffIso = new Date(Date.now() - DUPLICATE_WINDOW_MS).toISOString();
-    const { data: recentLeads } = await (admin.from('tour_leads') as any)
-      .select('id, email')
-      .eq('tour_id', input.tour_id)
-      .eq('requested_date', input.requested_date)
-      .gte('created_at', cutoffIso);
-
-    const normalizedEmail = input.email.toLowerCase();
-    const isDuplicate =
-      Array.isArray(recentLeads) &&
-      recentLeads.some(
-        (lead: any) => typeof lead?.email === 'string' && lead.email.trim().toLowerCase() === normalizedEmail
-      );
-
-    if (isDuplicate) {
+    const effectiveBookingAction = resolveTourBookingAction(tour, {
+      phone: shop.phone ?? null,
+      website: shop.website ?? null,
+    });
+    if (effectiveBookingAction.mode !== 'request_form') {
       return NextResponse.json(
-        { accepted: true, duplicate: true },
-        { status: 200, headers: { ...NO_STORE_HEADERS, ...rlHeaders } }
+        {
+          error:
+            effectiveBookingAction.mode === 'outbound_link'
+              ? 'This tour is booked directly on the operator website'
+              : 'This tour requires contacting the shop directly',
+        },
+        { status: 400, headers: { ...NO_STORE_HEADERS, ...rlHeaders } }
       );
     }
 
-    // 4. Hash IP (never store raw IP) and insert tour_leads row
+    // 3. Hash IP (never store raw IP) and atomically check-and-insert via DB RPC
+    //    so concurrent submissions are serialized and lookup errors fail closed (500).
     const clientIp = getClientIdentifier(request);
-    const ipHash = hashClientIp(clientIp);
+    const ipHash = hashClientIp(clientIp, ipHashSecret);
     const userAgent = request.headers.get('user-agent')?.slice(0, 500) || null;
 
-    const { data: insertedLead, error: insertError } = await (admin.from('tour_leads') as any)
-      .insert({
-        tour_id: tour.id,
-        shop_id: shop.id,
-        tour_name_snapshot: tour.name,
-        requested_date: input.requested_date,
-        riders: input.riders,
-        name: input.name,
-        email: input.email,
-        phone: input.phone ?? null,
-        message: input.message ?? null,
-        status: 'new',
-        source_page: input.source_page,
-        consented: true,
-        ip_hash: ipHash,
-        user_agent: userAgent,
-        notification_status: 'pending',
-      })
-      .select('id')
-      .single();
+    const { data: submitResult, error: submitError } = await (admin as any).rpc(
+      'submit_tour_lead',
+      {
+        p_lead: {
+          tour_id: tour.id,
+          shop_id: shop.id,
+          tour_name_snapshot: tour.name,
+          requested_date: input.requested_date,
+          riders: input.riders,
+          name: input.name,
+          email: input.email,
+          phone: input.phone ?? null,
+          message: input.message ?? null,
+          status: 'new',
+          source_page: input.source_page,
+          consented: true,
+          ip_hash: ipHash,
+          user_agent: userAgent,
+          notification_status: 'pending',
+        },
+        p_dedupe_window_seconds: DUPLICATE_WINDOW_SECONDS,
+      }
+    );
 
-    if (insertError || !insertedLead) {
-      console.error('Error inserting tour lead:', insertError);
+    if (submitError || !submitResult || typeof submitResult !== 'object') {
+      console.error('Error submitting tour lead via submit_tour_lead RPC:', submitError);
       return NextResponse.json(
         { error: 'Failed to submit tour request' },
         { status: 500, headers: { ...NO_STORE_HEADERS, ...rlHeaders } }
       );
     }
 
-    // 5. Fail-open Discord webhook notification
+    if (submitResult.duplicate === true || submitResult.inserted === false) {
+      return NextResponse.json(
+        { accepted: true, duplicate: true },
+        { status: 200, headers: { ...NO_STORE_HEADERS, ...rlHeaders } }
+      );
+    }
+
+    const insertedLeadId = typeof submitResult.id === 'string' ? submitResult.id : null;
+    if (!insertedLeadId) {
+      console.error('submit_tour_lead RPC returned inserted=true without lead id:', submitResult);
+      return NextResponse.json(
+        { error: 'Failed to submit tour request' },
+        { status: 500, headers: { ...NO_STORE_HEADERS, ...rlHeaders } }
+      );
+    }
+
+    // 4. Fail-open Discord webhook notification (only for newly inserted rows)
     const notificationStatus = await notifyDiscordTourLead({
-      leadId: insertedLead.id,
+      leadId: insertedLeadId,
       shopName: shop.provider_name,
       tourName: tour.name,
       requestedDate: input.requested_date,
@@ -186,15 +223,22 @@ export async function POST(request: NextRequest) {
     });
 
     try {
-      await (admin.from('tour_leads') as any)
+      const { error: statusUpdateError } = await (admin.from('tour_leads') as any)
         .update({ notification_status: notificationStatus })
-        .eq('id', insertedLead.id);
+        .eq('id', insertedLeadId);
+      if (statusUpdateError) {
+        console.error(
+          'Failed to update tour lead notification_status:',
+          insertedLeadId,
+          statusUpdateError
+        );
+      }
     } catch (updateErr) {
       console.error('Failed to update tour lead notification_status:', updateErr);
     }
 
     return NextResponse.json(
-      { accepted: true, id: insertedLead.id },
+      { accepted: true, id: insertedLeadId },
       { status: 201, headers: { ...NO_STORE_HEADERS, ...rlHeaders } }
     );
   } catch (error) {

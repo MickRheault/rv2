@@ -1,6 +1,6 @@
 'use client';
 
-import { Suspense, useCallback, useEffect, useState } from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import {
@@ -11,6 +11,8 @@ import {
 import { Alert, Badge, Button, Card, Input, Select, Spinner, Textarea } from '@/components/ui';
 import { TOUR_LEAD_STATUSES, type TourLeadStatus } from '@/lib/tours';
 import type { AdminTourLeadRecord } from '@/services/tours';
+
+const PAGE_SIZE = 50;
 
 const STATUS_BADGE_VARIANT: Record<
   TourLeadStatus,
@@ -30,8 +32,10 @@ function TourLeadsInboxContent() {
   const deepLinkedLeadId = searchParams?.get('lead') ?? '';
 
   const [leads, setLeads] = useState<AdminTourLeadRecord[]>([]);
+  const [deepLinkedLead, setDeepLinkedLead] = useState<AdminTourLeadRecord | null>(null);
   const [total, setTotal] = useState(0);
   const [newCount, setNewCount] = useState(0);
+  const [page, setPage] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
@@ -47,6 +51,8 @@ function TourLeadsInboxContent() {
   const [editNotes, setEditNotes] = useState('');
   const [saving, setSaving] = useState(false);
 
+  const appliedDeepLinkRef = useRef<string>('');
+
   const buildFilterQuery = useCallback(() => {
     const params = new URLSearchParams();
     if (statusFilter && statusFilter !== 'all') params.set('status', statusFilter);
@@ -57,12 +63,46 @@ function TourLeadsInboxContent() {
     return params.toString();
   }, [statusFilter, shopIdFilter, tourIdFilter, fromDate, toDate]);
 
+  // Reset pagination when filters change
+  useEffect(() => {
+    setPage(0);
+  }, [statusFilter, shopIdFilter, tourIdFilter, fromDate, toDate]);
+
+  // Resolve deep-linked lead independently by ID so older leads outside page 1 are always reachable
+  useEffect(() => {
+    if (!deepLinkedLeadId || appliedDeepLinkRef.current === deepLinkedLeadId) {
+      return;
+    }
+    appliedDeepLinkRef.current = deepLinkedLeadId;
+    setSelectedLeadId(deepLinkedLeadId);
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch(`/api/admin/tours/leads/${deepLinkedLeadId}`);
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!cancelled && data?.lead) {
+          setDeepLinkedLead(data.lead);
+        }
+      } catch {
+        // Ignore; list fetch may still include it or user can browse pages
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [deepLinkedLeadId]);
+
   const loadLeads = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const qs = buildFilterQuery();
-      const response = await fetch(`/api/admin/tours/leads${qs ? `?${qs}` : ''}`);
+      const params = new URLSearchParams(buildFilterQuery());
+      params.set('limit', String(PAGE_SIZE));
+      params.set('offset', String(page * PAGE_SIZE));
+      const response = await fetch(`/api/admin/tours/leads?${params.toString()}`);
       const data = await response.json();
       if (!response.ok) {
         throw new Error(data.error || 'Failed to load tour leads');
@@ -72,23 +112,22 @@ function TourLeadsInboxContent() {
       setTotal(data.total ?? fetchedLeads.length);
       setNewCount(data.newCount ?? 0);
 
-      if (deepLinkedLeadId && fetchedLeads.some((l) => l.id === deepLinkedLeadId)) {
-        setSelectedLeadId(deepLinkedLeadId);
-      } else if (!selectedLeadId && fetchedLeads.length > 0) {
-        setSelectedLeadId(fetchedLeads[0].id);
-      }
+      // Select first lead only when nothing is selected yet; never override a user selection
+      setSelectedLeadId((prev) => prev || fetchedLeads[0]?.id || '');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load tour leads');
     } finally {
       setLoading(false);
     }
-  }, [buildFilterQuery, deepLinkedLeadId, selectedLeadId]);
+  }, [buildFilterQuery, page]);
 
   useEffect(() => {
     loadLeads();
   }, [loadLeads]);
 
-  const selectedLead = leads.find((l) => l.id === selectedLeadId) ?? null;
+  const selectedLead =
+    leads.find((l) => l.id === selectedLeadId) ??
+    (deepLinkedLead && deepLinkedLead.id === selectedLeadId ? deepLinkedLead : null);
 
   useEffect(() => {
     if (selectedLead) {
@@ -117,6 +156,9 @@ function TourLeadsInboxContent() {
       if (!response.ok) {
         throw new Error(data.error || 'Failed to update lead');
       }
+      if (deepLinkedLead && selectedLead.id === deepLinkedLead.id && data?.lead) {
+        setDeepLinkedLead((prev) => (prev ? { ...prev, ...data.lead } : prev));
+      }
       setSaveMessage('Lead updated.');
       await loadLeads();
     } catch (err) {
@@ -125,6 +167,10 @@ function TourLeadsInboxContent() {
       setSaving(false);
     }
   };
+
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const rangeStart = total === 0 ? 0 : page * PAGE_SIZE + 1;
+  const rangeEnd = Math.min(total, page * PAGE_SIZE + leads.length);
 
   const exportUrl = `/api/admin/tours/leads/export${buildFilterQuery() ? `?${buildFilterQuery()}` : ''}`;
 
@@ -212,10 +258,35 @@ function TourLeadsInboxContent() {
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {/* Leads List */}
           <Card padding="none" className="lg:col-span-2 overflow-hidden">
-            <div className="px-4 py-3 border-b border-gray-200 bg-gray-50 flex items-center justify-between">
+            <div className="px-4 py-3 border-b border-gray-200 bg-gray-50 flex items-center justify-between gap-3 flex-wrap">
               <span className="text-sm font-medium text-gray-700">
-                Showing {leads.length} of {total} leads
+                Showing {rangeStart}–{rangeEnd} of {total} leads
               </span>
+              {total > PAGE_SIZE && (
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={page === 0 || loading}
+                    onClick={() => setPage((p) => Math.max(0, p - 1))}
+                  >
+                    Previous
+                  </Button>
+                  <span className="text-xs text-gray-600">
+                    Page {page + 1} of {totalPages}
+                  </span>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={page + 1 >= totalPages || loading}
+                    onClick={() => setPage((p) => p + 1)}
+                  >
+                    Next
+                  </Button>
+                </div>
+              )}
             </div>
 
             {loading ? (

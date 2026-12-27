@@ -17,9 +17,17 @@ jest.mock('@/lib/supabase/admin', () => ({
   getSupabaseAdmin: jest.fn(),
 }));
 
+jest.mock('@/lib/supabase/client', () => ({
+  supabase: {
+    from: jest.fn(),
+  },
+}));
+
 import { isAuthorizedTourEditor } from '@/lib/auth/tour-auth';
 import { revalidateTourCaches } from '@/lib/cache/revalidateTours';
 import { getSupabaseAdmin } from '@/lib/supabase/admin';
+import { supabase as publicSupabase } from '@/lib/supabase/client';
+import { tourService } from '@/services/tours';
 import {
   GET as listShopTours,
   POST as createShopTour,
@@ -30,7 +38,10 @@ import {
   DELETE as deleteTour,
 } from '@/app/api/admin/tours/[tourId]/route';
 import { GET as listLeads } from '@/app/api/admin/tours/leads/route';
-import { PATCH as updateLead } from '@/app/api/admin/tours/leads/[leadId]/route';
+import {
+  GET as getLead,
+  PATCH as updateLead,
+} from '@/app/api/admin/tours/leads/[leadId]/route';
 import { GET as exportLeads } from '@/app/api/admin/tours/leads/export/route';
 
 const SHOP_ID = '11111111-1111-4111-8111-111111111111';
@@ -152,6 +163,9 @@ describe('Admin Tour & Leads APIs', () => {
         { params: Promise.resolve({ tourId: TOUR_ID }) }
       ),
       listLeads(new NextRequest('http://localhost:3000/api/admin/tours/leads')),
+      getLead(new NextRequest(`http://localhost:3000/api/admin/tours/leads/${LEAD_ID}`), {
+        params: Promise.resolve({ leadId: LEAD_ID }),
+      }),
       updateLead(
         new NextRequest(`http://localhost:3000/api/admin/tours/leads/${LEAD_ID}`, {
           method: 'PATCH',
@@ -370,5 +384,217 @@ describe('Admin Tour & Leads APIs', () => {
     expect(csvText).toContain("'+Alex");
     expect(csvText).toContain("'-66812345678");
     expect(csvText).toContain("'@SUM(A1:A5)");
+  });
+
+  it('sends only explicitly patched fields on PATCH/prices-only update and returns 409 on stale write', async () => {
+    const rpcMock = jest
+      .fn()
+      .mockResolvedValueOnce({ data: mockSavedTour, error: null })
+      .mockResolvedValueOnce({
+        data: null,
+        error: { code: '40001', message: 'Stale tour write: updated_at mismatch' },
+      });
+
+    const mockAdmin = {
+      rpc: rpcMock,
+      from: jest.fn((table: string) => {
+        if (table === 'tours') {
+          return {
+            select: jest.fn().mockReturnValue({
+              eq: jest.fn().mockReturnValue({
+                maybeSingle: jest.fn().mockResolvedValue({ data: mockSavedTour, error: null }),
+              }),
+            }),
+          };
+        }
+        if (table === 'rental_shops') {
+          return {
+            select: jest.fn().mockReturnValue({
+              eq: jest.fn().mockReturnValue({
+                maybeSingle: jest.fn().mockResolvedValue({ data: mockShopRow, error: null }),
+              }),
+            }),
+          };
+        }
+        throw new Error(`Unexpected table: ${table}`);
+      }),
+    };
+    (getSupabaseAdmin as jest.Mock).mockReturnValue(mockAdmin);
+
+    // Prices-only PATCH must NOT send untouched fields (name, summary, description, status, etc.)
+    const pricesOnlyRes = await updateTour(
+      new NextRequest(`http://localhost:3000/api/admin/tours/${TOUR_ID}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prices: [
+            {
+              label: 'Updated Tier',
+              amount: 1590,
+              currency: 'USD',
+              basis: 'rental_included',
+              unit: 'per_person',
+              is_from: true,
+              room: 'twin_shared',
+            },
+          ],
+        }),
+      }),
+      { params: Promise.resolve({ tourId: TOUR_ID }) }
+    );
+    expect(pricesOnlyRes.status).toBe(200);
+    expect(rpcMock).toHaveBeenNthCalledWith(1, 'save_tour_with_pricing', {
+      p_tour: {
+        id: TOUR_ID,
+        shop_id: SHOP_ID,
+      },
+      p_prices: [expect.objectContaining({ label: 'Updated Tier', amount: 1590 })],
+      p_extras: null,
+    });
+
+    // Stale expected_updated_at conflict returns 409
+    const staleRes = await updateTour(
+      new NextRequest(`http://localhost:3000/api/admin/tours/${TOUR_ID}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          summary: 'Concurrent edit',
+          expected_updated_at: '2026-12-26T00:00:00.000Z',
+        }),
+      }),
+      { params: Promise.resolve({ tourId: TOUR_ID }) }
+    );
+    expect(staleRes.status).toBe(409);
+  });
+
+  it('returns the real filtered database count for public paginated listTours (including later offsets)', async () => {
+    const makeBuilder = (rows: any[], exactCount: number) => {
+      const builder: any = {
+        eq: jest.fn(() => builder),
+        order: jest.fn(() => builder),
+        range: jest.fn().mockResolvedValue({
+          data: rows,
+          count: exactCount,
+          error: null,
+        }),
+      };
+      return builder;
+    };
+
+    (publicSupabase.from as jest.Mock)
+      .mockReturnValueOnce({
+        select: jest.fn(() => makeBuilder([mockSavedTour], 12)),
+      })
+      .mockReturnValueOnce({
+        select: jest.fn(() => makeBuilder([], 12)),
+      });
+
+    const page1 = await tourService.listTours({ publicOnly: true, limit: 1, offset: 0 });
+    expect(page1.tours).toHaveLength(1);
+    expect(page1.total).toBe(12);
+
+    const beyondEnd = await tourService.listTours({ publicOnly: true, limit: 1, offset: 50 });
+    expect(beyondEnd.tours).toHaveLength(0);
+    expect(beyondEnd.total).toBe(12);
+  });
+
+  it('paginates CSV export across all matching pages and explicitly errors if total exceeds max cap', async () => {
+    const makeLead = (idx: number) => ({
+      id: `lead-${idx}`,
+      tour_id: TOUR_ID,
+      shop_id: SHOP_ID,
+      tour_name_snapshot: `Tour ${idx}`,
+      requested_date: '2027-01-15',
+      riders: 1,
+      name: `Rider ${idx}`,
+      email: `rider${idx}@example.com`,
+      phone: null,
+      message: null,
+      status: 'new' as const,
+      source_page: '/shop/thailand/chiang-mai/chiang-mai-bikes',
+      consented: true,
+      ip_hash: 'hash',
+      user_agent: null,
+      admin_notes: null,
+      notification_status: 'sent' as const,
+      created_at: '2026-12-27T05:00:00Z',
+      updated_at: '2026-12-27T05:00:00Z',
+      shop_name: 'Chiang Mai Bikes',
+      shop_url: '/shop/thailand/chiang-mai/chiang-mai-bikes',
+      tour_slug: 'chiang-mai-bikes-mae-hong-son-loop',
+    });
+
+    const page1 = Array.from({ length: 500 }, (_, i) => makeLead(i + 1));
+    const page2 = Array.from({ length: 120 }, (_, i) => makeLead(501 + i));
+
+    const listSpy = jest
+      .spyOn(tourService, 'listTourLeads')
+      .mockResolvedValueOnce({ leads: page1, total: 620, newCount: 620 })
+      .mockResolvedValueOnce({ leads: page2, total: 620, newCount: 620 });
+
+    const multiPageRes = await exportLeads(
+      new NextRequest('http://localhost:3000/api/admin/tours/leads/export')
+    );
+    expect(multiPageRes.status).toBe(200);
+    expect(listSpy).toHaveBeenCalledTimes(2);
+    expect(listSpy).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ limit: 500, offset: 0 })
+    );
+    expect(listSpy).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ limit: 500, offset: 500 })
+    );
+    const csvText = await multiPageRes.text();
+    expect(csvText).toContain('Rider 1');
+    expect(csvText).toContain('Rider 620');
+
+    // Explicit 422 error when matching rows exceed the 10,000 cap (no silent truncation)
+    listSpy.mockResolvedValueOnce({ leads: page1, total: 10_001, newCount: 10_001 });
+    const tooLargeRes = await exportLeads(
+      new NextRequest('http://localhost:3000/api/admin/tours/leads/export')
+    );
+    expect(tooLargeRes.status).toBe(422);
+    const tooLargeBody = await tooLargeRes.json();
+    expect(tooLargeBody.error).toMatch(/maximum/i);
+
+    listSpy.mockRestore();
+  });
+
+  it('loads a single tour lead by ID via GET /api/admin/tours/leads/[leadId]', async () => {
+    const getByIdSpy = jest.spyOn(tourService, 'getTourLeadById').mockResolvedValueOnce({
+      id: LEAD_ID,
+      tour_id: TOUR_ID,
+      shop_id: SHOP_ID,
+      tour_name_snapshot: 'Older Deep-Linked Tour',
+      requested_date: '2027-02-01',
+      riders: 1,
+      name: 'Older Rider',
+      email: 'older@example.com',
+      phone: null,
+      message: null,
+      status: 'new',
+      source_page: '/shop/thailand/chiang-mai/chiang-mai-bikes',
+      consented: true,
+      ip_hash: 'hash',
+      user_agent: null,
+      admin_notes: null,
+      notification_status: 'sent',
+      created_at: '2026-01-01T00:00:00Z',
+      updated_at: '2026-01-01T00:00:00Z',
+      shop_name: 'Chiang Mai Bikes',
+      shop_url: '/shop/thailand/chiang-mai/chiang-mai-bikes',
+      tour_slug: 'chiang-mai-bikes-mae-hong-son-loop',
+    });
+
+    const res = await getLead(
+      new NextRequest(`http://localhost:3000/api/admin/tours/leads/${LEAD_ID}`),
+      { params: Promise.resolve({ leadId: LEAD_ID }) }
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.lead.id).toBe(LEAD_ID);
+    expect(body.lead.tour_name_snapshot).toBe('Older Deep-Linked Tour');
+    getByIdSpy.mockRestore();
   });
 });

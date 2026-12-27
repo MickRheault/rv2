@@ -3925,9 +3925,11 @@ export function ChangeProposalDiffViewer({
               const tourName = prop.name || before.name || item.model_name || 'Untitled Tour';
 
               const trackedFields: Array<{ key: string; label: string }> = [
+                { key: 'slug', label: 'Slug' },
                 { key: 'name', label: 'Name' },
                 { key: 'status', label: 'Status' },
                 { key: 'summary', label: 'Summary' },
+                { key: 'description', label: 'Description' },
                 { key: 'tour_type', label: 'Tour Type' },
                 { key: 'riding', label: 'Riding' },
                 { key: 'style', label: 'Style' },
@@ -3935,14 +3937,73 @@ export function ChangeProposalDiffViewer({
                 { key: 'duration_days', label: 'Duration Days' },
                 { key: 'duration_nights', label: 'Duration Nights' },
                 { key: 'duration_hours', label: 'Duration Hours' },
+                { key: 'duration_text', label: 'Duration Text' },
                 { key: 'distance_km', label: 'Distance (km)' },
                 { key: 'group_min', label: 'Group Min' },
                 { key: 'group_max', label: 'Group Max' },
+                { key: 'difficulty', label: 'Difficulty' },
+                { key: 'languages', label: 'Languages' },
+                { key: 'start_city_id', label: 'Start City ID' },
+                { key: 'end_city_id', label: 'End City ID' },
+                { key: 'best_season', label: 'Best Season' },
+                { key: 'included', label: 'Included' },
+                { key: 'excluded', label: 'Excluded' },
+                { key: 'highlights', label: 'Highlights' },
+                { key: 'itinerary', label: 'Itinerary' },
+                { key: 'images', label: 'Images' },
                 { key: 'booking_mode', label: 'Booking Mode' },
                 { key: 'booking_url', label: 'Booking URL' },
                 { key: 'price_note', label: 'Price Note' },
                 { key: 'source_url', label: 'Source URL' },
+                { key: 'source_name', label: 'Source Name' },
+                { key: 'last_crawled_at', label: 'Last Crawled At' },
               ];
+
+              const trackedKeys = new Set(trackedFields.map((f) => f.key));
+              const omittedTourKeys = new Set([
+                'prices',
+                'tour_prices',
+                'extras',
+                'tour_extras',
+                'shop_id',
+                'shopId',
+              ]);
+              const extraProposedFields = Object.keys(prop)
+                .filter((k) => !trackedKeys.has(k) && !omittedTourKeys.has(k))
+                .map((k) => ({ key: k, label: k }));
+              const allTourFields = [...trackedFields, ...extraProposedFields];
+
+              const renderTourFieldValue = (val: unknown) => {
+                if (val === null || val === undefined) {
+                  return <span>(empty)</span>;
+                }
+                if (Array.isArray(val)) {
+                  if (val.length === 0) return <span>(empty list)</span>;
+                  const allPrimitives = val.every(
+                    (entry) =>
+                      entry === null ||
+                      typeof entry === 'string' ||
+                      typeof entry === 'number' ||
+                      typeof entry === 'boolean'
+                  );
+                  if (allPrimitives) {
+                    return <span className="whitespace-pre-wrap">{val.join(', ')}</span>;
+                  }
+                  return (
+                    <pre className="mt-1 p-2 rounded bg-white/80 border border-gray-200 font-mono text-[11px] whitespace-pre-wrap break-all overflow-x-auto">
+                      {JSON.stringify(val, null, 2)}
+                    </pre>
+                  );
+                }
+                if (typeof val === 'object') {
+                  return (
+                    <pre className="mt-1 p-2 rounded bg-white/80 border border-gray-200 font-mono text-[11px] whitespace-pre-wrap break-all overflow-x-auto">
+                      {JSON.stringify(val, null, 2)}
+                    </pre>
+                  );
+                }
+                return <span className="whitespace-pre-wrap break-words">{String(val)}</span>;
+              };
 
               const oldPrices: any[] = Array.isArray(before.prices)
                 ? before.prices
@@ -4001,17 +4062,23 @@ export function ChangeProposalDiffViewer({
                       <>
                         {/* Side-by-side field changes */}
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs">
-                          {trackedFields.map(({ key, label }) => {
+                          {allTourFields.map(({ key, label }) => {
                             const hasProp = Object.prototype.hasOwnProperty.call(prop, key);
                             if (!hasProp && item.action === 'update') return null;
                             const oldVal = before[key];
                             const newVal = prop[key];
                             if (oldVal == null && newVal == null) return null;
                             const changed = JSON.stringify(oldVal ?? null) !== JSON.stringify(newVal ?? null);
+                            const isStructured =
+                              (typeof newVal === 'object' && newVal !== null) ||
+                              (typeof oldVal === 'object' && oldVal !== null) ||
+                              key === 'description';
                             return (
                               <div
                                 key={key}
                                 className={`rounded border px-2.5 py-1.5 ${
+                                  isStructured ? 'md:col-span-2' : ''
+                                } ${
                                   changed
                                     ? 'bg-blue-50/60 border-blue-200'
                                     : 'bg-gray-50 border-gray-200'
@@ -4021,13 +4088,13 @@ export function ChangeProposalDiffViewer({
                                 {item.action === 'update' && changed && (
                                   <>
                                     <span className="line-through text-red-600">
-                                      {oldVal == null ? '(empty)' : String(oldVal)}
+                                      {renderTourFieldValue(oldVal)}
                                     </span>{' '}
                                     <span>→ </span>
                                   </>
                                 )}
-                                <span className="font-semibold text-gray-900 break-all">
-                                  {newVal == null ? '(empty)' : String(newVal)}
+                                <span className="font-semibold text-gray-900">
+                                  {renderTourFieldValue(newVal)}
                                 </span>
                               </div>
                             );
