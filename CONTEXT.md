@@ -72,3 +72,23 @@ _Avoid_: Free rental, `$0` placeholder rate, missing-price fallback, unverified 
 A full, self-contained SQL dump of the `public` and `auth` database schemas and data, compressed and GPG-encrypted for point-in-time disaster recovery.
 _Avoid_: Partial dump, unencrypted export, table CSV
 
+**Tour**:
+A guided or self-guided riding trip sold by a **Rental Shop** as a package — name, duration, distance, optional route/itinerary, what is included, and one or more **Tour Prices**.
+_Avoid_: Tour listing, tour package, tour product, tour item
+
+**Tour Price**:
+One verbatim pricing row on a **Tour** (amount, ISO currency, supplier basis label, unit, `is_from`), mirroring a **Rental Offer** and never converted to a per-day figure.
+_Avoid_: Tour rate, tour tariff, daily tour price
+
+**Tour Booking Mode**:
+How a visitor is handed to the shop from a **Tour** — `outbound_link` (the shop's own booking URL), `request_form` (GMR collects a **Tour Lead**), or `contact_only` (the shop's contact block).
+_Avoid_: Booking system, instant booking, tour checkout
+
+**Tour Lead**:
+A dated booking or quote request for a **Tour** submitted through GMR (tour, shop, requested date, riders, contact), stored at `tour_leads` and forwarded to the shop or admin.
+_Avoid_: Tour booking, tour reservation, tour order
+
+**Shop Type**:
+Whether a **Rental Shop** is `rental_only` (fleet, no active **Tours**), `tour_operator` (active **Tours**, no fleet), or `both`. Derived in code from the shop's fleet and active **Tours** on read, never stored as a column; distinct from `business_status` (Operational / Temporarily Closed / Inactive), which decides public visibility.
+_Avoid_: Tour shop, mixed shop, hybrid listing
+
