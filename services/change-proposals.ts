@@ -47,6 +47,14 @@ import {
 } from '@/lib/reconciliation-report';
 import { TaskSchedulerService } from './task-scheduler';
 import { serializeOffersForRpc } from './rental-offers';
+import { revalidateTourCaches } from '@/lib/cache/revalidateTours';
+import { normalizeTourNameKey, slugifyTourSlug } from '@/lib/tours';
+import {
+  tourExtrasArraySchema,
+  tourPatchSchema,
+  tourPricesArraySchema,
+  tourSaveSchema,
+} from '@/lib/validation/tours';
 
 export { CANONICAL_CONDITION_TYPE_NAMES, ProposalIdempotencyConflictError, ProposalVersionConflictError };
 
@@ -1177,7 +1185,7 @@ export async function resolveConditionTypeId(
   return null;
 }
 
-export type ProposalEntityType = 'motorcycle' | 'rental_shop';
+export type ProposalEntityType = 'motorcycle' | 'rental_shop' | 'tour';
 export type ProposalAction = 'add' | 'update' | 'delist' | 'unchanged';
 
 export interface SubmittedProposalItem {
@@ -1219,8 +1227,215 @@ export interface StageProposalWithReconciliationReportInput {
   } | null;
 }
 
-const VALID_ENTITY_TYPES = new Set<string>(['motorcycle', 'rental_shop']);
+const VALID_ENTITY_TYPES = new Set<string>(['motorcycle', 'rental_shop', 'tour']);
 const VALID_ACTIONS = new Set<string>(['add', 'update', 'delist', 'unchanged']);
+
+function normalizeTourProposalPayload(
+  rawData: Record<string, any>,
+  action: ProposalAction,
+  itemLabel: string,
+  shopId: string
+): Record<string, any> {
+  if (action === 'delist' || action === 'unchanged') {
+    return { ...rawData };
+  }
+
+  const rawShopId = rawData.shop_id ?? rawData.shopId;
+  if (rawShopId !== undefined && rawShopId !== null && String(rawShopId).trim() !== shopId) {
+    throw new ProposalItemValidationError(
+      `Tour item ${itemLabel}: proposed shop_id '${String(rawShopId)}' does not match proposal shop '${shopId}'.`
+    );
+  }
+
+  const normalizedInput: Record<string, any> = {
+    ...rawData,
+    shop_id: shopId,
+    ...(rawData.sourceUrl !== undefined && rawData.source_url === undefined
+      ? { source_url: rawData.sourceUrl }
+      : {}),
+    ...(rawData.sourceName !== undefined && rawData.source_name === undefined
+      ? { source_name: rawData.sourceName }
+      : {}),
+    ...(rawData.bikeIncluded !== undefined && rawData.bike_included === undefined
+      ? { bike_included: rawData.bikeIncluded }
+      : {}),
+    ...(rawData.tourType !== undefined && rawData.tour_type === undefined
+      ? { tour_type: rawData.tourType }
+      : {}),
+    ...(rawData.durationDays !== undefined && rawData.duration_days === undefined
+      ? { duration_days: rawData.durationDays }
+      : {}),
+    ...(rawData.durationNights !== undefined && rawData.duration_nights === undefined
+      ? { duration_nights: rawData.durationNights }
+      : {}),
+    ...(rawData.durationHours !== undefined && rawData.duration_hours === undefined
+      ? { duration_hours: rawData.durationHours }
+      : {}),
+    ...(rawData.durationText !== undefined && rawData.duration_text === undefined
+      ? { duration_text: rawData.durationText }
+      : {}),
+    ...(rawData.distanceKm !== undefined && rawData.distance_km === undefined
+      ? { distance_km: rawData.distanceKm }
+      : {}),
+    ...(rawData.groupMin !== undefined && rawData.group_min === undefined
+      ? { group_min: rawData.groupMin }
+      : {}),
+    ...(rawData.groupMax !== undefined && rawData.group_max === undefined
+      ? { group_max: rawData.groupMax }
+      : {}),
+    ...(rawData.bookingUrl !== undefined && rawData.booking_url === undefined
+      ? { booking_url: rawData.bookingUrl }
+      : {}),
+    ...(rawData.bookingMode !== undefined && rawData.booking_mode === undefined
+      ? { booking_mode: rawData.bookingMode }
+      : {}),
+    ...(rawData.priceNote !== undefined && rawData.price_note === undefined
+      ? { price_note: rawData.priceNote }
+      : {}),
+    ...(rawData.tour_prices !== undefined && rawData.prices === undefined
+      ? { prices: rawData.tour_prices }
+      : {}),
+    ...(rawData.tour_extras !== undefined && rawData.extras === undefined
+      ? { extras: rawData.tour_extras }
+      : {}),
+  };
+
+  if (action === 'add') {
+    const parsed = tourSaveSchema.safeParse(normalizedInput);
+    if (!parsed.success) {
+      const firstIssue = parsed.error.issues[0];
+      throw new ProposalItemValidationError(
+        `Tour item ${itemLabel}: ${firstIssue?.message || 'invalid tour payload'}`
+      );
+    }
+    return parsed.data;
+  }
+
+  // update
+  const parsed = tourPatchSchema.safeParse(normalizedInput);
+  if (!parsed.success) {
+    const firstIssue = parsed.error.issues[0];
+    throw new ProposalItemValidationError(
+      `Tour item ${itemLabel}: ${firstIssue?.message || 'invalid tour update payload'}`
+    );
+  }
+  if (
+    parsed.data.status === 'active' &&
+    parsed.data.duration_days === null &&
+    parsed.data.duration_hours === null
+  ) {
+    throw new ProposalItemValidationError(
+      `Tour item ${itemLabel}: active tours must specify duration_days or duration_hours.`
+    );
+  }
+  return parsed.data;
+}
+
+async function validateTourItemsForShop(
+  supabase: any,
+  shopId: string,
+  tourItems: Array<{
+    action: ProposalAction;
+    entity_id: string | null;
+    proposed_data: Record<string, any>;
+  }>
+): Promise<void> {
+  if (tourItems.length === 0) return;
+
+  // Verify shop exists
+  const shopTable = supabase.from?.('rental_shops');
+  if (shopTable && typeof shopTable.select === 'function') {
+    const shopQuery = shopTable.select('id, slug').eq('id', shopId);
+    const shopRes =
+      typeof shopQuery?.maybeSingle === 'function'
+        ? await shopQuery.maybeSingle()
+        : typeof shopQuery?.single === 'function'
+          ? await shopQuery.single()
+          : null;
+    if (shopRes && !shopRes.error && !shopRes.data) {
+      throw new ProposalItemValidationError(`Unknown shop_id '${shopId}' for tour proposal.`);
+    }
+  }
+
+  // Load existing tours for this shop to check normalized name collisions and ownership
+  const toursTable = supabase.from?.('tours');
+  let existingTours: any[] = [];
+  if (toursTable && typeof toursTable.select === 'function') {
+    const q = toursTable
+      .select('id, shop_id, slug, name, status, duration_days, duration_hours, booking_mode, booking_url')
+      .eq('shop_id', shopId);
+    const res = q && typeof q.then === 'function' ? await q : null;
+    if (Array.isArray(res?.data)) {
+      existingTours = res.data;
+    }
+  }
+
+  const existingById = new Map<string, any>(existingTours.map((t) => [t.id, t]));
+  const seenNormalizedNames = new Set<string>();
+
+  for (let idx = 0; idx < tourItems.length; idx++) {
+    const item = tourItems[idx];
+    const proposed = item.proposed_data || {};
+
+    if ((item.action === 'update' || item.action === 'delist') && item.entity_id) {
+      const liveTour = existingById.get(item.entity_id);
+      if (existingTours.length > 0 && !liveTour) {
+        // Double check if tour exists on another shop
+        const otherRes = await (supabase.from('tours') as any)
+          ?.select?.('id, shop_id')
+          ?.eq?.('id', item.entity_id)
+          ?.maybeSingle?.();
+        if (otherRes?.data && otherRes.data.shop_id !== shopId) {
+          throw new ProposalItemValidationError(
+            `Tour entityId '${item.entity_id}' does not belong to shop '${shopId}'.`
+          );
+        }
+      }
+      if (item.action === 'update' && liveTour) {
+        const effectiveStatus = proposed.status ?? liveTour.status;
+        const effectiveDays =
+          proposed.duration_days !== undefined ? proposed.duration_days : liveTour.duration_days;
+        const effectiveHours =
+          proposed.duration_hours !== undefined ? proposed.duration_hours : liveTour.duration_hours;
+        if (effectiveStatus === 'active' && effectiveDays == null && effectiveHours == null) {
+          throw new ProposalItemValidationError(
+            `Tour item (${item.entity_id}): active tours must specify duration_days or duration_hours.`
+          );
+        }
+        const effectiveMode = proposed.booking_mode ?? liveTour.booking_mode;
+        const effectiveUrl =
+          proposed.booking_url !== undefined ? proposed.booking_url : liveTour.booking_url;
+        if (effectiveMode === 'outbound_link' && (!effectiveUrl || !/^https?:\/\//i.test(effectiveUrl))) {
+          throw new ProposalItemValidationError(
+            `Tour item (${item.entity_id}): booking_url with http(s):// is required when booking_mode is "outbound_link".`
+          );
+        }
+      }
+    }
+
+    if ((item.action === 'add' || item.action === 'update') && typeof proposed.name === 'string') {
+      const normName = normalizeTourNameKey(proposed.name);
+      if (!normName) {
+        throw new ProposalItemValidationError(`Tour item at index ${idx}: tour name cannot be blank.`);
+      }
+      if (seenNormalizedNames.has(normName)) {
+        throw new ProposalItemValidationError(
+          `Duplicate tour name '${proposed.name}' within proposal for shop '${shopId}'.`
+        );
+      }
+      seenNormalizedNames.add(normName);
+
+      const dbCollision = existingTours.find(
+        (t) => t.id !== item.entity_id && normalizeTourNameKey(String(t.name || '')) === normName
+      );
+      if (dbCollision) {
+        throw new ProposalItemValidationError(
+          `Duplicate tour name '${proposed.name}' already exists for shop '${shopId}'.`
+        );
+      }
+    }
+  }
+}
 
 const SHOP_WITH_LOCATION_SELECT = `
   rental_shops!inner (
@@ -1575,7 +1790,7 @@ export class ChangeProposalService {
       const entityType = (raw.entityType ?? raw.entity_type ?? 'motorcycle') as ProposalEntityType;
       if (!VALID_ENTITY_TYPES.has(entityType)) {
         throw new ProposalItemValidationError(
-          `Item at index ${index} has invalid entityType '${String(entityType)}'. Expected 'motorcycle' or 'rental_shop'.`
+          `Item at index ${index} has invalid entityType '${String(entityType)}'. Expected 'motorcycle', 'rental_shop', or 'tour'.`
         );
       }
 
@@ -1619,7 +1834,11 @@ export class ChangeProposalService {
         raw.brand_name ??
         proposedData.brand ??
         proposedData.brandName ??
-        (entityType === 'rental_shop' ? 'Shop Profile' : null);
+        (entityType === 'rental_shop'
+          ? 'Shop Profile'
+          : entityType === 'tour'
+            ? 'Tour'
+            : null);
       const brandName = typeof rawBrand === 'string' && rawBrand.trim().length > 0 ? rawBrand.trim() : null;
 
       const rawModel =
@@ -1627,7 +1846,11 @@ export class ChangeProposalService {
         raw.model_name ??
         proposedData.modelName ??
         proposedData.model ??
-        (entityType === 'rental_shop' ? 'General Information & Policies' : null);
+        (entityType === 'rental_shop'
+          ? 'General Information & Policies'
+          : entityType === 'tour'
+            ? proposedData.name ?? null
+            : null);
       const modelName = typeof rawModel === 'string' && rawModel.trim().length > 0 ? rawModel.trim() : null;
 
       if (entityType === 'motorcycle' && action === 'add' && (!brandName || !modelName)) {
@@ -1713,6 +1936,18 @@ export class ChangeProposalService {
             validationErrorCtor: ProposalItemValidationError,
           });
         }
+      } else if (entityType === 'tour') {
+        if (action === 'add' && entityId) {
+          throw new ProposalItemValidationError(
+            `Tour item ${itemLabel}: action 'add' must have entityId = null.`
+          );
+        }
+        normalizedProposedData = normalizeTourProposalPayload(
+          normalizedProposedData,
+          action,
+          itemLabel,
+          input.shopId
+        );
       }
 
       return {
@@ -1861,6 +2096,12 @@ export class ChangeProposalService {
           }
         }
       }
+    }
+
+    // Validate tour proposal items against shop & existing shop tours
+    const tourProposalItems = normalizedItems.filter((i) => i.entity_type === 'tour');
+    if (tourProposalItems.length > 0) {
+      await validateTourItemsForShop(supabase, input.shopId, tourProposalItems);
     }
 
     // 1. Insert parent proposal record
@@ -2026,7 +2267,7 @@ export class ChangeProposalService {
       const entityType = (raw.entityType ?? raw.entity_type ?? 'motorcycle') as ProposalEntityType;
       if (!VALID_ENTITY_TYPES.has(entityType)) {
         throw new ProposalItemValidationError(
-          `Item at index ${index} has invalid entityType '${String(entityType)}'. Expected 'motorcycle' or 'rental_shop'.`
+          `Item at index ${index} has invalid entityType '${String(entityType)}'. Expected 'motorcycle', 'rental_shop', or 'tour'.`
         );
       }
 
@@ -2108,7 +2349,11 @@ export class ChangeProposalService {
         raw.brand_name ??
         proposedData.brand ??
         proposedData.brandName ??
-        (entityType === 'rental_shop' ? 'Shop Profile' : null);
+        (entityType === 'rental_shop'
+          ? 'Shop Profile'
+          : entityType === 'tour'
+            ? 'Tour'
+            : null);
       const brandName =
         typeof rawBrand === 'string' && rawBrand.trim().length > 0 ? rawBrand.trim() : null;
 
@@ -2117,7 +2362,11 @@ export class ChangeProposalService {
         raw.model_name ??
         proposedData.modelName ??
         proposedData.model ??
-        (entityType === 'rental_shop' ? 'General Information & Policies' : null);
+        (entityType === 'rental_shop'
+          ? 'General Information & Policies'
+          : entityType === 'tour'
+            ? proposedData.name ?? null
+            : null);
       const modelName =
         typeof rawModel === 'string' && rawModel.trim().length > 0 ? rawModel.trim() : null;
 
@@ -2198,6 +2447,18 @@ export class ChangeProposalService {
             validationErrorCtor: ProposalItemValidationError,
           });
         }
+      } else if (entityType === 'tour') {
+        if (action === 'add' && entityId) {
+          throw new ProposalItemValidationError(
+            `Tour item ${itemLabel}: action 'add' must have entityId = null.`
+          );
+        }
+        normalizedProposedData = normalizeTourProposalPayload(
+          normalizedProposedData,
+          action,
+          itemLabel,
+          shopId
+        );
       }
 
       const { year, year_to } = normalizeMotorcycleYearRange(normalizedProposedData);
@@ -2253,6 +2514,12 @@ export class ChangeProposalService {
     );
 
     const supabase = getSupabaseAdmin();
+
+    // Validate tour items against shop & existing shop tours
+    const stagedTourItems = normalizedItems.filter((i) => i.entity_type === 'tour');
+    if (stagedTourItems.length > 0) {
+      await validateTourItemsForShop(supabase, shopId, stagedTourItems);
+    }
 
     // Validate category catalog references
     const hasMotorcycleCategories = normalizedItems.some(
@@ -3002,6 +3269,35 @@ export class ChangeProposalService {
         for (const item of enrichedItems) {
           if (item.entity_type === 'rental_shop') {
             item.baseline_data = { ...shopBaseline };
+          }
+        }
+      }
+    }
+
+    const tourBaselineIds = !options.skipItemPayloadEnrichment
+      ? Array.from(
+          new Set(
+            enrichedItems
+              .filter((i) => i.entity_type === 'tour' && i.entity_id)
+              .map((i) => i.entity_id as string)
+          )
+        )
+      : [];
+    if (tourBaselineIds.length > 0) {
+      const toursBaselineQuery = (supabase.from('tours') as any)
+        ?.select?.('*, tour_prices (*), tour_extras (*)')
+        ?.in?.('id', tourBaselineIds);
+      if (toursBaselineQuery) {
+        const { data: liveTours } = await toursBaselineQuery;
+        if (Array.isArray(liveTours) && liveTours.length > 0) {
+          const liveTourMap = new Map<string, any>(liveTours.map((t: any) => [t.id, t]));
+          for (const item of enrichedItems) {
+            if (item.entity_type === 'tour' && item.entity_id) {
+              const liveTour = liveTourMap.get(item.entity_id);
+              if (liveTour) {
+                item.baseline_data = liveTour;
+              }
+            }
           }
         }
       }
@@ -3971,6 +4267,20 @@ export class ChangeProposalService {
       ) {
         throw new ProposalItemValidationError(
           `Item '${item.id}' (${item.entity_id}): cross-shop rental_shop entity_id does not match proposal shop '${proposal.shop_id}'.`
+        );
+      }
+      if (item.entity_type === 'tour') {
+        const itemLabel = `'${item.id}'${item.entity_id ? ` (${item.entity_id})` : ''}`;
+        if ((item.action === 'update' || item.action === 'delist') && !item.entity_id) {
+          throw new ProposalItemValidationError(
+            `Item ${itemLabel}: action '${item.action}' requires a target tour entity_id.`
+          );
+        }
+        normalizeTourProposalPayload(
+          (item.proposed_data as Record<string, any>) || {},
+          item.action as ProposalAction,
+          itemLabel,
+          proposal.shop_id
         );
       }
       if (item.entity_type === 'motorcycle') {
@@ -4946,6 +5256,142 @@ export class ChangeProposalService {
         }
 
         appliedCount++;
+      } else if (item.entity_type === 'tour') {
+        const itemLabel = `'${item.id}'${item.entity_id ? ` (${item.entity_id})` : ''}`;
+        let shopRow: any = (proposal as any).rental_shops ?? null;
+        if (!shopRow) {
+          const shopLookup = (supabase.from('rental_shops') as any)
+            ?.select?.('id, slug, cities ( name, provinces ( countries ( name ) ) )')
+            ?.eq?.('id', proposal.shop_id);
+          const shopRes =
+            typeof shopLookup?.maybeSingle === 'function'
+              ? await shopLookup.maybeSingle()
+              : null;
+          shopRow = shopRes?.data ?? null;
+        }
+        const shopUrl = resolveProposalShopUrl(shopRow);
+
+        if (item.action === 'delist') {
+          if (!item.entity_id) {
+            throw new ProposalItemValidationError(
+              `Item ${itemLabel}: delist requires a target tour entity_id.`
+            );
+          }
+          const { data: liveTour } = await (supabase.from('tours') as any)
+            .select('id, shop_id, status')
+            .eq('id', item.entity_id)
+            .maybeSingle();
+
+          if (!liveTour || liveTour.shop_id !== proposal.shop_id) {
+            throw new ProposalItemValidationError(
+              `Tour entityId '${item.entity_id}' does not belong to shop '${proposal.shop_id}'.`
+            );
+          }
+
+          const prevStatus = liveTour.status;
+          const { error: delistErr } = await (supabase.from('tours') as any)
+            .update({ status: 'unavailable' })
+            .eq('id', item.entity_id);
+          if (delistErr) {
+            throw new Error(`Failed to soft-delist tour '${item.entity_id}': ${delistErr.message}`);
+          }
+
+          itemCompensation = async () => {
+            try {
+              await (supabase.from('tours') as any)
+                ?.update?.({ status: prevStatus })
+                ?.eq?.('id', item.entity_id);
+            } catch {
+              // Best-effort rollback
+            }
+            await (supabase.from('change_proposal_items') as any)
+              ?.update?.({ status: 'pending' })
+              ?.eq?.('id', item.id);
+          };
+
+          revalidateTourCaches({ shopId: proposal.shop_id, shopUrl });
+          appliedCount++;
+        } else if (item.action === 'add' || item.action === 'update') {
+          const normalizedTour = normalizeTourProposalPayload(
+            proposed,
+            item.action as ProposalAction,
+            itemLabel,
+            proposal.shop_id
+          );
+
+          await validateTourItemsForShop(supabase, proposal.shop_id, [
+            {
+              action: item.action as ProposalAction,
+              entity_id: item.entity_id ?? null,
+              proposed_data: normalizedTour,
+            },
+          ]);
+
+          const { prices, extras, ...tourFields } = normalizedTour;
+
+          if (prices !== undefined) {
+            const parsedPrices = tourPricesArraySchema.safeParse(prices);
+            if (!parsedPrices.success) {
+              throw new ProposalItemValidationError(
+                `Tour item ${itemLabel}: ${parsedPrices.error.issues[0]?.message || 'invalid prices'}`
+              );
+            }
+          }
+          if (extras !== undefined) {
+            const parsedExtras = tourExtrasArraySchema.safeParse(extras);
+            if (!parsedExtras.success) {
+              throw new ProposalItemValidationError(
+                `Tour item ${itemLabel}: ${parsedExtras.error.issues[0]?.message || 'invalid extras'}`
+              );
+            }
+          }
+
+          const shopSlug =
+            shopRow?.slug || `shop-${proposal.shop_id.slice(0, 8)}`;
+          const resolvedSlug =
+            typeof tourFields.slug === 'string' && tourFields.slug.trim().length > 0
+              ? tourFields.slug.trim().toLowerCase()
+              : item.action === 'add'
+                ? slugifyTourSlug(`${shopSlug}-${tourFields.name || 'tour'}`) ||
+                  `tour-${Date.now()}`
+                : undefined;
+
+          const rpcTourPayload = {
+            ...(item.action === 'update' && item.entity_id ? { id: item.entity_id } : {}),
+            ...tourFields,
+            shop_id: proposal.shop_id,
+            ...(resolvedSlug ? { slug: resolvedSlug } : {}),
+          };
+
+          const { data: savedTour, error: rpcErr } = await (supabase as any).rpc(
+            'save_tour_with_pricing',
+            {
+              p_tour: rpcTourPayload,
+              p_prices: prices !== undefined ? prices : null,
+              p_extras: extras !== undefined ? extras : null,
+            }
+          );
+
+          if (rpcErr) {
+            throw new Error(`Failed to apply tour item ${itemLabel}: ${rpcErr.message}`);
+          }
+
+          if (item.action === 'add' && savedTour?.id) {
+            itemCompensation = async () => {
+              try {
+                await (supabase.from('tours') as any)?.delete?.()?.eq?.('id', savedTour.id);
+              } catch {
+                // Best-effort rollback
+              }
+              await (supabase.from('change_proposal_items') as any)
+                ?.update?.({ status: 'pending' })
+                ?.eq?.('id', item.id);
+            };
+          }
+
+          revalidateTourCaches({ shopId: proposal.shop_id, shopUrl });
+          appliedCount++;
+        }
       }
 
       // Mark item applied (persisting newly created motorcycle ID on reconciliation add items)

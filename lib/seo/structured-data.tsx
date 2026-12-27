@@ -15,6 +15,7 @@ import {
   type DurationUnit,
   type NormalizedRentalOffer,
 } from '@/lib/rental-offers';
+import { selectCardDisplayPrice, type PublicShopTour } from '@/lib/tours';
 
 // Organization schema for the company
 export function generateOrganizationSchema() {
@@ -590,32 +591,61 @@ export function generateInsuranceSchema(insuranceDetails: Array<{
   }));
 }
 
-// Tour/Activity schema
-export function generateTourSchema(tours: Array<{
-  name: string;
-  durationText?: string;
-  distanceKm?: number;
-  priceText?: string;
-  currency?: string;
-}>) {
-  return tours.map(tour => ({
-    '@context': 'https://schema.org',
-    '@type': 'TouristTrip',
-    name: tour.name,
-    description: `${tour.name} motorcycle tour`,
-    duration: tour.durationText,
-    distance: tour.distanceKm ? `${tour.distanceKm} km` : undefined,
-    offers: tour.priceText ? {
-      '@type': 'Offer',
-      name: `${tour.name} Tour`,
-      description: tour.priceText,
-      priceCurrency: tour.currency || 'USD',
-    } : undefined,
-    provider: {
-      '@type': 'Organization',
-      name: SITE_CONFIG.name,
-    },
-  }));
+// Tour/Activity schema (TouristTrip JSON-LD — never invents descriptions or unpriced Offers)
+export function generateTourSchema(
+  tours: PublicShopTour[],
+  context: {
+    shopName: string;
+    shopUrl: string;
+  }
+) {
+  const origin = getSiteOrigin();
+  const normalizedShopPath = context.shopUrl.startsWith('/')
+    ? context.shopUrl
+    : `/${context.shopUrl}`;
+  const fullShopUrl = `${origin}${normalizedShopPath}`;
+
+  return tours.map((tour) => {
+    const trimmedSummary = tour.summary?.trim();
+    const durationIso =
+      tour.duration_days != null && tour.duration_days > 0
+        ? `P${tour.duration_days}D`
+        : tour.duration_hours != null && tour.duration_hours > 0
+          ? `PT${tour.duration_hours}H`
+          : undefined;
+
+    const priceDisplay = selectCardDisplayPrice(tour.tour_prices, tour.price_note);
+    const offerUrl =
+      tour.booking_mode === 'outbound_link' && tour.booking_url
+        ? tour.booking_url
+        : `${fullShopUrl}#tours`;
+
+    const schema: Record<string, unknown> = {
+      '@context': 'https://schema.org',
+      '@type': 'TouristTrip',
+      name: tour.name,
+      ...(trimmedSummary ? { description: trimmedSummary } : {}),
+      ...(durationIso ? { duration: durationIso } : {}),
+      ...(tour.distance_km != null ? { distance: `${tour.distance_km} km` } : {}),
+      ...(priceDisplay.kind === 'priced'
+        ? {
+            offers: {
+              '@type': 'Offer',
+              price: priceDisplay.amount.toString(),
+              priceCurrency: priceDisplay.currency,
+              url: offerUrl,
+            },
+          }
+        : {}),
+      provider: {
+        '@type': 'LocalBusiness',
+        name: context.shopName,
+        url: fullShopUrl,
+      },
+    };
+
+    return schema;
+  });
 }
 
 // Service schema with conditions and inclusions

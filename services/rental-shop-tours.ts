@@ -1,3 +1,7 @@
+/**
+ * @deprecated Legacy flat `rental_shop_tours` service retained read-only during the 14-day soak
+ * after migrating to `public.tours` + `public.tour_prices`. Use `services/tours.ts` instead.
+ */
 import { Database } from '@/lib/supabase/database.types'
 import { supabase } from '@/lib/supabase/client'
 

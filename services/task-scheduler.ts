@@ -21,6 +21,7 @@ import {
   CrawlRunService,
 } from '@/services/crawl-runs';
 import { isShopBusinessStatusActive } from '@/services/shops';
+import { selectCardDisplayPrice } from '@/lib/tours';
 
 export const CADENCE_DAYS: Record<number, number> = {
   1: 7,   // Tier 1: Weekly (High-priority / active inventory)
@@ -135,6 +136,19 @@ export interface PaginatedUnresolvedCandidates {
   nextOffset: number | null;
 }
 
+export interface ExistingTourSummary {
+  id: string;
+  slug: string;
+  name: string;
+  status: string;
+  durationDays: number | null;
+  durationNights: number | null;
+  durationHours: number | null;
+  durationText: string | null;
+  pricesSummary: string;
+  sourceUrl: string | null;
+}
+
 export interface AgentTask {
   taskId: string;
   shopId: string;
@@ -149,6 +163,7 @@ export interface AgentTask {
   conditionTypes: Array<{ id: string; name: string }>;
   knownModels: Array<{ brand: string; modelName: string }>;
   existingInventory: ExistingInventoryBike[];
+  tours: ExistingTourSummary[];
   currentShop: CurrentShopBaseline;
   unresolvedCandidates: PaginatedUnresolvedCandidates;
 }
@@ -418,6 +433,36 @@ export class TaskSchedulerService {
     const conditionsTable = supabase.from('rental_shop_conditions') as any;
     const categoriesTable = supabase.from('categories') as any;
     const conditionTypesTable = supabase.from('condition_types') as any;
+    const toursTable = supabase.from('tours') as any;
+
+    let toursQuery: Promise<any> = Promise.resolve({ data: [] });
+    if (toursTable && typeof toursTable.select === 'function') {
+      const sel = toursTable.select(`
+        id,
+        shop_id,
+        slug,
+        name,
+        status,
+        duration_days,
+        duration_nights,
+        duration_hours,
+        duration_text,
+        price_note,
+        source_url,
+        tour_prices (
+          label,
+          amount,
+          currency,
+          basis,
+          unit,
+          is_from,
+          sort_order
+        )
+      `);
+      if (sel && typeof sel.in === 'function') {
+        toursQuery = sel.in('shop_id', shopIds);
+      }
+    }
 
     let categoriesQuery: Promise<any> = Promise.resolve({ data: [] });
     if (categoriesTable && typeof categoriesTable.select === 'function') {
@@ -444,6 +489,7 @@ export class TaskSchedulerService {
       categoriesRes,
       conditionTypesRes,
       allCandidates,
+      toursRes,
     ] = await Promise.all([
       bikesQuery,
       inclusionsTable && typeof inclusionsTable.select === 'function'
@@ -455,6 +501,7 @@ export class TaskSchedulerService {
       categoriesQuery,
       conditionTypesQuery,
       fetchAllActiveCandidatesForShops(supabase, shopIds),
+      Promise.resolve(toursQuery).catch(() => ({ data: [] })),
     ]);
 
     for (const [tableLabel, queryRes] of [
@@ -520,6 +567,30 @@ export class TaskSchedulerService {
       const list = candidatesByShop.get(cand.shop_id) || [];
       list.push(cand);
       candidatesByShop.set(cand.shop_id, list);
+    });
+
+    const toursByShop = new Map<string, ExistingTourSummary[]>();
+    const rawTours = Array.isArray(toursRes?.data) ? toursRes.data : [];
+    rawTours.forEach((tour: any) => {
+      if (!tour?.shop_id) return;
+      const list = toursByShop.get(tour.shop_id) || [];
+      const priceDisplay = selectCardDisplayPrice(
+        Array.isArray(tour.tour_prices) ? tour.tour_prices : [],
+        tour.price_note ?? null
+      );
+      list.push({
+        id: tour.id,
+        slug: tour.slug,
+        name: tour.name,
+        status: tour.status,
+        durationDays: tour.duration_days ?? null,
+        durationNights: tour.duration_nights ?? null,
+        durationHours: tour.duration_hours ?? null,
+        durationText: tour.duration_text ?? null,
+        pricesSummary: priceDisplay.displayText,
+        sourceUrl: tour.source_url ?? null,
+      });
+      toursByShop.set(tour.shop_id, list);
     });
 
     const tasks: AgentTask[] = scoredConfigs.map((cfg) => {
@@ -634,6 +705,7 @@ export class TaskSchedulerService {
         conditionTypes,
         knownModels: Array.from(knownModelsMap.values()),
         existingInventory,
+        tours: toursByShop.get(cfg.shop_id) || [],
         currentShop: {
           id: cfg.shop_id,
           providerName: shop.provider_name,

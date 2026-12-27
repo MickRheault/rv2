@@ -245,4 +245,78 @@ export const trackEvents = {
       },
     });
   },
+
+  // Tour events (zero PII)
+  tourView: (params: { shopId: string; tourCount: number; placement?: string }) => {
+    event({
+      action: 'tour_view',
+      category: 'engagement',
+      custom_parameters: {
+        shop_id: params.shopId,
+        tour_count: params.tourCount,
+        placement: params.placement ?? 'shop_tours_tab',
+      },
+    });
+  },
+
+  tourCardClick: (params: { tourId: string; shopId: string; placement?: string }) => {
+    event({
+      action: 'tour_card_click',
+      category: 'engagement',
+      custom_parameters: {
+        tour_id: params.tourId,
+        shop_id: params.shopId,
+        placement: params.placement ?? 'shop_tour_card',
+      },
+    });
+  },
+
+  tourBookClick: (params: {
+    tourId: string;
+    shopId: string;
+    bookingMode: string;
+    placement?: string;
+  }) => {
+    event({
+      action: 'tour_book_click',
+      category: 'conversion',
+      custom_parameters: {
+        tour_id: params.tourId,
+        shop_id: params.shopId,
+        booking_mode: params.bookingMode,
+        placement: params.placement ?? 'shop_tour_card',
+      },
+    });
+  },
+
+  tourLeadSubmit: (params: {
+    tourId: string;
+    shopId: string;
+    riders: number;
+    placement?: string;
+  }) => {
+    event({
+      action: 'tour_lead_submit',
+      category: 'conversion',
+      custom_parameters: {
+        tour_id: params.tourId,
+        shop_id: params.shopId,
+        riders: params.riders,
+        placement: params.placement ?? 'tour_lead_modal',
+      },
+    });
+  },
+
+  tourOutboundClick: (params: { tourId: string; shopId: string; placement?: string }) => {
+    event({
+      action: 'tour_outbound_click',
+      category: 'conversion',
+      custom_parameters: {
+        tour_id: params.tourId,
+        shop_id: params.shopId,
+        placement: params.placement ?? 'shop_tour_card',
+        transport_type: 'beacon',
+      },
+    });
+  },
 };

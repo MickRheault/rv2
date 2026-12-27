@@ -3,6 +3,7 @@ import { Database } from '@/lib/supabase/database.types'
 import { SupabaseClient } from '@supabase/supabase-js'
 import { PremiumFeatureConfig } from '@/types/premium-listings'
 import { hydrateRentalOffersFromRows } from '@/lib/rental-offers'
+import { isTourPubliclyEligible, MAX_PUBLIC_TOURS_PER_SHOP, type PublicShopTour } from '@/lib/tours'
 import {
   UUID_REGEX,
   doesShopMatchScope,
@@ -47,7 +48,6 @@ type Province = Database['public']['Tables']['provinces']['Row']
 type Country = Database['public']['Tables']['countries']['Row']
 type BusinessStatus = Database['public']['Tables']['business_statuses']['Row']
 type RentalShopInclusion = Database['public']['Tables']['rental_shop_inclusions']['Row']
-type RentalShopTour = Database['public']['Tables']['rental_shop_tours']['Row']
 type RentalShopServiceLocation = Database['public']['Tables']['rental_shop_service_locations']['Row']
 type RentalShopCondition = Database['public']['Tables']['rental_shop_conditions']['Row']
 type ConditionType = Database['public']['Tables']['condition_types']['Row']
@@ -66,7 +66,7 @@ export interface ShopWithDetails extends RentalShop {
   rental_shop_inclusions: Array<
     Pick<RentalShopInclusion, 'id' | 'shop_id' | 'inclusion_text'> & Partial<RentalShopInclusion>
   >
-  rental_shop_tours: RentalShopTour[]
+  tours?: PublicShopTour[]
   rental_shop_service_locations: RentalShopServiceLocation[]
   rental_shop_conditions?: Array<
     Pick<RentalShopCondition, 'id' | 'shop_id' | 'condition_type_id' | 'condition_value' | 'notes'> &
@@ -331,6 +331,13 @@ export const RENTAL_SHOP_CONDITIONS_SELECT = `rental_shop_conditions (
     )
   )`
 
+export const SHOP_TOURS_PUBLIC_SELECT = `tours (
+    id, shop_id, slug, name, summary, status, bike_included, tour_type, riding, style,
+    duration_days, duration_nights, duration_hours, duration_text, distance_km,
+    group_min, group_max, difficulty, booking_url, booking_mode, price_note, created_at,
+    tour_prices (id, label, amount, currency, basis, unit, is_from, bike_model, riders_min, riders_max, room, sort_order)
+  )`
+
 export const SHOP_MOTORCYCLE_RENTALS_SELECT = `
   ${MOTORCYCLE_LISTING_BASE_COLUMNS},
   brands (id, name),
@@ -396,13 +403,51 @@ export function attachHydratedRentalOffers<T extends Record<string, any>>(row: T
   return row
 }
 
-function filterAvailableShopMotorcycles<T extends { motorcycle_rentals?: any[] }>(shop: T): T {
-  if (!shop || !Array.isArray(shop.motorcycle_rentals)) {
+function filterPublicShopTours<T extends { tours?: any[] | null }>(shop: T): T {
+  if (!shop || typeof shop !== 'object') {
     return shop
   }
+  const rawTours = Array.isArray(shop.tours) ? shop.tours : []
+  const eligibleTours = rawTours
+    .map((tour: any) => ({
+      ...tour,
+      distance_km:
+        tour?.distance_km !== null && tour?.distance_km !== undefined
+          ? Number(tour.distance_km)
+          : null,
+      tour_prices: Array.isArray(tour?.tour_prices)
+        ? [...tour.tour_prices]
+            .map((p: any) => ({
+              ...p,
+              amount: typeof p?.amount === 'string' ? Number(p.amount) : p?.amount,
+              sort_order: typeof p?.sort_order === 'number' ? p.sort_order : 0,
+            }))
+            .sort((a: any, b: any) => {
+              const sortDiff = (a.sort_order ?? 0) - (b.sort_order ?? 0)
+              return sortDiff !== 0 ? sortDiff : (a.amount ?? 0) - (b.amount ?? 0)
+            })
+        : [],
+    }))
+    .filter((tour: any) => isTourPubliclyEligible(tour))
+    .slice(0, MAX_PUBLIC_TOURS_PER_SHOP)
+
   return {
     ...shop,
-    motorcycle_rentals: filterAvailableMotorcycles(shop.motorcycle_rentals).map((m: any) =>
+    tours: eligibleTours,
+  }
+}
+
+function filterAvailableShopMotorcycles<T extends { motorcycle_rentals?: any[]; tours?: any[] | null }>(shop: T): T {
+  if (!shop) {
+    return shop
+  }
+  const withTours = filterPublicShopTours(shop)
+  if (!Array.isArray(withTours.motorcycle_rentals)) {
+    return withTours
+  }
+  return {
+    ...withTours,
+    motorcycle_rentals: filterAvailableMotorcycles(withTours.motorcycle_rentals).map((m: any) =>
       attachHydratedRentalOffers(m)
     ),
   }
@@ -608,7 +653,7 @@ export const shopService = {
         ),
         business_statuses (*),
         ${shopInclusionsSelect},
-        rental_shop_tours (*),
+        ${SHOP_TOURS_PUBLIC_SELECT},
         rental_shop_service_locations (*)${shopConditionsSelectFragment}
       `
 
@@ -791,10 +836,12 @@ export const shopService = {
       }
     }
 
-    // Filter by tours/service locations if specified (post-query filtering)
-    let filteredData = (data || []) as unknown as ShopWithDetails[]
+    // Filter by display-gated tours / service locations if specified (post-query filtering)
+    let filteredData = ((data || []) as unknown as ShopWithDetails[]).map((shop) =>
+      filterPublicShopTours(shop)
+    )
     if (hasTours) {
-      filteredData = filteredData.filter(shop => (shop.rental_shop_tours || []).length > 0)
+      filteredData = filteredData.filter(shop => (shop.tours || []).length > 0)
     }
     if (hasServiceLocations) {
       filteredData = filteredData.filter(shop => shop.rental_shop_service_locations.length > 0)
@@ -856,7 +903,7 @@ export const shopService = {
         ),
         business_statuses (*),
         rental_shop_inclusions (*),
-        rental_shop_tours (*),
+        ${SHOP_TOURS_PUBLIC_SELECT},
         rental_shop_service_locations (*),
         ${RENTAL_SHOP_CONDITIONS_SELECT},
         motorcycle_rentals (
@@ -902,7 +949,7 @@ export const shopService = {
         ),
         business_statuses (*),
         rental_shop_inclusions (*),
-        rental_shop_tours (*),
+        ${SHOP_TOURS_PUBLIC_SELECT},
         rental_shop_service_locations (*),
         rental_shop_conditions (
           *,
@@ -958,7 +1005,7 @@ export const shopService = {
         ),
         business_statuses (*),
         rental_shop_inclusions (*),
-        rental_shop_tours (*),
+        ${SHOP_TOURS_PUBLIC_SELECT},
         rental_shop_service_locations (*),
         rental_shop_conditions (
           *,
@@ -1202,7 +1249,12 @@ export const shopService = {
           )
         ),
         business_statuses (*),
-        rental_shop_tours!inner (*)
+        tours!inner (
+          id, shop_id, slug, name, summary, status, bike_included, tour_type, riding, style,
+          duration_days, duration_nights, duration_hours, duration_text, distance_km,
+          group_min, group_max, difficulty, booking_url, booking_mode, price_note, created_at,
+          tour_prices (id, label, amount, currency, basis, unit, is_from, bike_model, riders_min, riders_max, room, sort_order)
+        )
       `)
       .order('rating', { ascending: false, nullsFirst: false })
 
@@ -1221,7 +1273,9 @@ export const shopService = {
       throw error
     }
 
-    return data as ShopWithDetails[]
+    return ((data || []) as unknown as ShopWithDetails[])
+      .map((shop) => filterPublicShopTours(shop))
+      .filter((shop) => (shop.tours || []).length > 0)
   },
 
   // Get business statuses for filters
@@ -1339,7 +1393,7 @@ export const shopService = {
         ),
         business_statuses (*),
         rental_shop_inclusions (*),
-        rental_shop_tours (*),
+        ${SHOP_TOURS_PUBLIC_SELECT},
         rental_shop_service_locations (*)
       `)
       .single()
@@ -1369,7 +1423,7 @@ export const shopService = {
         ),
         business_statuses (*),
         rental_shop_inclusions (*),
-        rental_shop_tours (*),
+        ${SHOP_TOURS_PUBLIC_SELECT},
         rental_shop_service_locations (*)
       `)
       .single()

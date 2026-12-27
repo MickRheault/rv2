@@ -269,6 +269,54 @@ const handler = createMcpHandler(
         );
 
         server.registerTool(
+            'list_tours',
+            {
+                title: 'List Tours',
+                description: 'List motorcycle tours with optional shopId and status filters',
+                inputSchema: {
+                    shopId: z.string().optional().describe('Shop UUID filter'),
+                    status: z.enum(['draft', 'active', 'unavailable']).optional().describe('Tour status filter (admin key sees all statuses)'),
+                    limit: z.number().optional().default(50).describe('Number of results'),
+                    offset: z.number().optional().default(0).describe('Pagination offset'),
+                },
+            },
+            withToolErrorHandling(async (params, extra) => {
+                const apiKey = getApiKey(extra.authInfo);
+                const queryParams: Record<string, string> = {};
+                if (params.shopId) queryParams.shopId = params.shopId;
+                if (params.status) queryParams.status = params.status;
+                if (params.limit !== undefined) queryParams.limit = String(params.limit);
+                if (params.offset !== undefined) queryParams.offset = String(params.offset);
+                const result = await apiGet('/tours', apiKey, queryParams);
+                return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+            })
+        );
+
+        server.registerTool(
+            'get_tour',
+            {
+                title: 'Get Tour',
+                description: 'Get detailed information about a specific tour by UUID or slug',
+                inputSchema: {
+                    id: z.string().optional().describe('Tour UUID'),
+                    slug: z.string().optional().describe('Tour slug'),
+                },
+            },
+            withToolErrorHandling(async ({ id, slug }, extra) => {
+                const idOrSlug = (id || slug || '').trim();
+                if (!idOrSlug) {
+                    return {
+                        content: [{ type: 'text', text: 'Error: Either id or slug is required' }],
+                        isError: true,
+                    };
+                }
+                const apiKey = getApiKey(extra.authInfo);
+                const result = await apiGet(`/tours/${encodeURIComponent(idOrSlug)}`, apiKey);
+                return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+            })
+        );
+
+        server.registerTool(
             'list_brands',
             {
                 title: 'List Brands',
@@ -862,6 +910,186 @@ const handler = createMcpHandler(
                     return { content: [{ type: 'text', text: 'Error: Admin access required' }], isError: true };
                 }
                 const result = await apiPut(`/motorcycles/${motorcycle_id}/features`, getMcpKeyAdmin(), { feature_ids });
+                return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+            })
+        );
+
+        // ============================================
+        // TOUR MANAGEMENT TOOLS (admin)
+        // ============================================
+
+        server.registerTool(
+            'create_tour',
+            {
+                title: 'Create Tour',
+                description: 'Create a structured Tour with optional verbatim Tour Prices and extras (requires admin key)',
+                inputSchema: {
+                    shop_id: z.string().describe('Rental shop UUID'),
+                    name: z.string().describe('Tour name'),
+                    slug: z.string().optional().describe('Optional URL slug'),
+                    summary: z.string().nullable().optional().describe('Factual summary'),
+                    description: z.string().nullable().optional().describe('Full description'),
+                    status: z.enum(['draft', 'active', 'unavailable']).optional().default('draft'),
+                    source_url: z.string().nullable().optional(),
+                    source_name: z.string().nullable().optional(),
+                    bike_included: z.boolean().nullable().optional(),
+                    tour_type: z.enum(['guided', 'self_guided', 'rider_training']).nullable().optional(),
+                    riding: z.enum(['on_road', 'off_road', 'mixed']).nullable().optional(),
+                    style: z.enum(['day_trip', 'multi_day', 'loop', 'enduro', 'scooter']).nullable().optional(),
+                    duration_days: z.number().int().positive().nullable().optional(),
+                    duration_nights: z.number().int().min(0).nullable().optional(),
+                    duration_hours: z.number().int().positive().nullable().optional(),
+                    duration_text: z.string().nullable().optional(),
+                    distance_km: z.number().positive().nullable().optional(),
+                    group_min: z.number().int().positive().nullable().optional(),
+                    group_max: z.number().int().positive().nullable().optional(),
+                    difficulty: z.number().int().min(1).max(5).nullable().optional(),
+                    booking_mode: z.enum(['request_form', 'outbound_link', 'contact_only']).optional().default('request_form'),
+                    booking_url: z.string().nullable().optional(),
+                    price_note: z.string().nullable().optional(),
+                    prices: z.string().optional().describe('Optional JSON string array of TourPriceInput rows'),
+                    extras: z.string().optional().describe('Optional JSON string array of TourExtraInput rows'),
+                },
+            },
+            withToolErrorHandling(async (params, extra) => {
+                if (getAccessLevel(extra.authInfo) !== 'admin') {
+                    return { content: [{ type: 'text', text: 'Error: Admin access required' }], isError: true };
+                }
+                const { prices, extras, ...rest } = params;
+                const payload: Record<string, unknown> = { ...rest };
+                if (prices !== undefined) {
+                    const parsedPrices = parseJsonArrayInput(prices, 'prices');
+                    if ('error' in parsedPrices) return parsedPrices.error;
+                    payload.prices = parsedPrices.value;
+                }
+                if (extras !== undefined) {
+                    const parsedExtras = parseJsonArrayInput(extras, 'extras');
+                    if ('error' in parsedExtras) return parsedExtras.error;
+                    payload.extras = parsedExtras.value;
+                }
+                const result = await apiPost('/tours', getMcpKeyAdmin(), payload);
+                return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+            })
+        );
+
+        server.registerTool(
+            'update_tour',
+            {
+                title: 'Update Tour',
+                description: 'Update an existing Tour and optionally replace its prices or extras (requires admin key)',
+                inputSchema: {
+                    id: z.string().describe('Tour UUID'),
+                    name: z.string().optional(),
+                    slug: z.string().optional(),
+                    summary: z.string().nullable().optional(),
+                    description: z.string().nullable().optional(),
+                    status: z.enum(['draft', 'active', 'unavailable']).optional(),
+                    source_url: z.string().nullable().optional(),
+                    source_name: z.string().nullable().optional(),
+                    bike_included: z.boolean().nullable().optional(),
+                    tour_type: z.enum(['guided', 'self_guided', 'rider_training']).nullable().optional(),
+                    riding: z.enum(['on_road', 'off_road', 'mixed']).nullable().optional(),
+                    style: z.enum(['day_trip', 'multi_day', 'loop', 'enduro', 'scooter']).nullable().optional(),
+                    duration_days: z.number().int().positive().nullable().optional(),
+                    duration_nights: z.number().int().min(0).nullable().optional(),
+                    duration_hours: z.number().int().positive().nullable().optional(),
+                    duration_text: z.string().nullable().optional(),
+                    distance_km: z.number().positive().nullable().optional(),
+                    group_min: z.number().int().positive().nullable().optional(),
+                    group_max: z.number().int().positive().nullable().optional(),
+                    difficulty: z.number().int().min(1).max(5).nullable().optional(),
+                    booking_mode: z.enum(['request_form', 'outbound_link', 'contact_only']).optional(),
+                    booking_url: z.string().nullable().optional(),
+                    price_note: z.string().nullable().optional(),
+                    prices: z.string().optional().describe('Optional JSON string array of TourPriceInput rows'),
+                    extras: z.string().optional().describe('Optional JSON string array of TourExtraInput rows'),
+                },
+            },
+            withToolErrorHandling(async (params, extra) => {
+                if (getAccessLevel(extra.authInfo) !== 'admin') {
+                    return { content: [{ type: 'text', text: 'Error: Admin access required' }], isError: true };
+                }
+                const { id, prices, extras, ...rest } = params;
+                const payload: Record<string, unknown> = { ...rest };
+                if (prices !== undefined) {
+                    const parsedPrices = parseJsonArrayInput(prices, 'prices');
+                    if ('error' in parsedPrices) return parsedPrices.error;
+                    payload.prices = parsedPrices.value;
+                }
+                if (extras !== undefined) {
+                    const parsedExtras = parseJsonArrayInput(extras, 'extras');
+                    if ('error' in parsedExtras) return parsedExtras.error;
+                    payload.extras = parsedExtras.value;
+                }
+                const result = await apiPut(`/tours/${encodeURIComponent(id)}`, getMcpKeyAdmin(), payload);
+                return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+            })
+        );
+
+        server.registerTool(
+            'delete_tour',
+            {
+                title: 'Delete Tour',
+                description: 'Delete a Tour by UUID (requires admin key)',
+                inputSchema: {
+                    id: z.string().describe('Tour UUID'),
+                },
+            },
+            withToolErrorHandling(async ({ id }, extra) => {
+                if (getAccessLevel(extra.authInfo) !== 'admin') {
+                    return { content: [{ type: 'text', text: 'Error: Admin access required' }], isError: true };
+                }
+                const result = await apiDelete(`/tours/${encodeURIComponent(id)}`, getMcpKeyAdmin());
+                return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+            })
+        );
+
+        server.registerTool(
+            'set_tour_prices',
+            {
+                title: 'Set Tour Prices',
+                description: 'Atomically replace verbatim tour_prices rows for a Tour (requires admin key)',
+                inputSchema: {
+                    tour_id: z.string().describe('Tour UUID'),
+                    prices: z.string().describe('JSON string array of TourPriceInput rows'),
+                },
+            },
+            withToolErrorHandling(async ({ tour_id, prices }, extra) => {
+                if (getAccessLevel(extra.authInfo) !== 'admin') {
+                    return { content: [{ type: 'text', text: 'Error: Admin access required' }], isError: true };
+                }
+                const parsed = parseJsonArrayInput(prices, 'prices');
+                if ('error' in parsed) return parsed.error;
+                const result = await apiPut(
+                    `/tours/${encodeURIComponent(tour_id)}/prices`,
+                    getMcpKeyAdmin(),
+                    { prices: parsed.value }
+                );
+                return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+            })
+        );
+
+        server.registerTool(
+            'set_tour_extras',
+            {
+                title: 'Set Tour Extras',
+                description: 'Atomically replace tour_extras rows for a Tour (requires admin key)',
+                inputSchema: {
+                    tour_id: z.string().describe('Tour UUID'),
+                    extras: z.string().describe('JSON string array of TourExtraInput rows'),
+                },
+            },
+            withToolErrorHandling(async ({ tour_id, extras }, extra) => {
+                if (getAccessLevel(extra.authInfo) !== 'admin') {
+                    return { content: [{ type: 'text', text: 'Error: Admin access required' }], isError: true };
+                }
+                const parsed = parseJsonArrayInput(extras, 'extras');
+                if ('error' in parsed) return parsed.error;
+                const result = await apiPut(
+                    `/tours/${encodeURIComponent(tour_id)}/extras`,
+                    getMcpKeyAdmin(),
+                    { extras: parsed.value }
+                );
                 return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
             })
         );

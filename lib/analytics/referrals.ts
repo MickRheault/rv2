@@ -44,7 +44,8 @@ export type ReferralPlacement =
   | 'search_results'
   | 'country_grid'
   | 'city_grid'
-  | 'card';
+  | 'card'
+  | 'shop_tour_card';
 
 export type ClassifiedDestination =
   | {

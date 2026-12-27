@@ -1,9 +1,8 @@
 'use client'
 
-import Link from 'next/link'
-import { useRouter } from 'next/navigation'
+import { Suspense, useCallback, useEffect, useMemo, useState } from 'react'
+import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import {
-  StarIcon,
   MapPinIcon,
   PhoneIcon,
   GlobeAltIcon,
@@ -12,20 +11,17 @@ import {
   ArrowTopRightOnSquareIcon,
   CheckIcon,
   TruckIcon,
-  MapIcon,
-  BuildingStorefrontIcon,
   DocumentTextIcon
 } from '@heroicons/react/24/outline'
 import { StarIcon as StarSolid } from '@heroicons/react/24/solid'
 import { Card, CardHeader, CardTitle, CardContent, Badge, buttonVariants } from '@/components/ui'
-import MotorcycleTable from '@/components/motorcycle/MotorcycleTable'
+import ShopProductTabs, { type ShopProductTab } from '@/components/shop/ShopProductTabs'
 import { ShopWithMotorcycles } from '@/services/shops'
 import type { PublicShopReviewTeaser } from '@/services/shop-reviews'
 import ShopReviewTeaser from '@/components/reviews/ShopReviewTeaser'
-import MotorcycleCard from '@/components/motorcycle/MotorcycleCard'
 import GoogleMap from './GoogleMap'
 import { PremiumFeatureConfig } from '@/types/premium-listings'
-import { formatCurrency, formatEngineCapacity } from '@/lib/utils'
+import { deriveShopType, isTourPubliclyEligible } from '@/lib/tours'
 import {
   isMiddleClickActivation,
   resolveShopContactActions,
@@ -40,8 +36,40 @@ interface ShopDetailsProps {
   shopReviews?: PublicShopReviewTeaser[]
 }
 
+function TabUrlSync({
+  tourCount,
+  fleetCount,
+  onSyncTab,
+}: {
+  tourCount: number
+  fleetCount: number
+  onSyncTab: (tab: ShopProductTab) => void
+}) {
+  const searchParams = useSearchParams()
+  const viewParam = searchParams?.get?.('view')
+
+  useEffect(() => {
+    if (tourCount === 0) return
+    if (viewParam === 'tours') {
+      onSyncTab('tours')
+    } else if (viewParam === 'motorcycles' && fleetCount > 0) {
+      onSyncTab('motorcycles')
+    } else if (typeof window !== 'undefined') {
+      const urlView = new URLSearchParams(window.location.search).get('view')
+      if (urlView === 'tours' || window.location.hash === '#tours') {
+        onSyncTab('tours')
+      } else if (urlView === 'motorcycles' && fleetCount > 0) {
+        onSyncTab('motorcycles')
+      }
+    }
+  }, [viewParam, tourCount, fleetCount, onSyncTab])
+
+  return null
+}
+
 export default function ShopDetails({ shop, premium, shopReviews = [] }: ShopDetailsProps) {
   const router = useRouter()
+  const pathname = usePathname()
   const {
     provider_name,
     business_description,
@@ -55,13 +83,76 @@ export default function ShopDetails({ shop, premium, shopReviews = [] }: ShopDet
     google_maps_url,
     place_id,
     cities,
-    business_statuses,
     rental_shop_inclusions,
-    rental_shop_tours,
+    tours: rawTours,
     rental_shop_service_locations,
     rental_shop_conditions,
     motorcycle_rentals
   } = shop
+
+  const eligibleTours = useMemo(
+    () => (Array.isArray(rawTours) ? rawTours.filter((t) => isTourPubliclyEligible(t)) : []),
+    [rawTours]
+  )
+  const fleetCount = Array.isArray(motorcycle_rentals) ? motorcycle_rentals.length : 0
+  const tourCount = eligibleTours.length
+  const shopType = deriveShopType(fleetCount, tourCount)
+  const allToursGuided =
+    tourCount > 0 && eligibleTours.every((tour) => tour.tour_type === 'guided')
+
+  const defaultTab: ShopProductTab = fleetCount > 0 ? 'motorcycles' : 'tours'
+  const [activeTab, setActiveTab] = useState<ShopProductTab>(() => {
+    if (tourCount === 0) return 'motorcycles'
+    if (typeof window !== 'undefined') {
+      const urlView = new URLSearchParams(window.location.search).get('view')
+      if (urlView === 'tours' || window.location.hash === '#tours') {
+        return 'tours'
+      }
+      if (urlView === 'motorcycles' && fleetCount > 0) {
+        return 'motorcycles'
+      }
+    }
+    return defaultTab
+  })
+
+  // Listen to browser back/forward navigation for URL-synced tab state
+  useEffect(() => {
+    if (tourCount === 0 || typeof window === 'undefined') return
+    const handlePopState = () => {
+      const urlView = new URLSearchParams(window.location.search).get('view')
+      if (urlView === 'tours' || window.location.hash === '#tours') {
+        setActiveTab('tours')
+      } else if (urlView === 'motorcycles' && fleetCount > 0) {
+        setActiveTab('motorcycles')
+      } else {
+        setActiveTab(defaultTab)
+      }
+    }
+    window.addEventListener('popstate', handlePopState)
+    return () => window.removeEventListener('popstate', handlePopState)
+  }, [tourCount, fleetCount, defaultTab])
+
+  const handleTabChange = useCallback(
+    (nextTab: ShopProductTab) => {
+      setActiveTab(nextTab)
+      if (typeof window === 'undefined') return
+      const params = new URLSearchParams(window.location.search)
+      params.set('view', nextTab)
+      const basePath = pathname || window.location.pathname || '/'
+      const query = params.toString()
+      router.replace(query ? `${basePath}?${query}` : basePath, { scroll: false })
+    },
+    [pathname, router]
+  )
+
+  const handleBookTourAnchorClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    e.preventDefault()
+    handleTabChange('tours')
+    if (typeof document !== 'undefined') {
+      const el = document.getElementById('tours')
+      el?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+    }
+  }
 
   const formatLocation = () => {
     if (!cities) return full_address
@@ -124,7 +215,17 @@ export default function ShopDetails({ shop, premium, shopReviews = [] }: ShopDet
                 </Badge>
               )}
 
-              {/* Operational status removed per UI cleanup */}
+              {/* Shop Type / Offering Badges */}
+              {shopType !== 'tour_operator' && fleetCount > 0 && (
+                <Badge variant="secondary" size="md">
+                  Rentals · {fleetCount}
+                </Badge>
+              )}
+              {tourCount > 0 && (
+                <Badge variant="info" size="md">
+                  {allToursGuided ? `Guided tours · ${tourCount}` : `Tours · ${tourCount}`}
+                </Badge>
+              )}
             </div>
 
             {premium?.isPremium && premium.daysRemaining && premium.daysRemaining <= 7 && (
@@ -165,9 +266,22 @@ export default function ShopDetails({ shop, premium, shopReviews = [] }: ShopDet
             )}
           </div>
 
-          {/* Contact Actions */}
-          {contactActions.length > 0 && (
+          {/* Contact Actions & Book a tour CTA */}
+          {(contactActions.length > 0 || tourCount > 0) && (
             <div className="lg:min-w-[240px] flex flex-col gap-3">
+              {tourCount > 0 && (
+                <a
+                  href="#tours"
+                  onClick={handleBookTourAnchorClick}
+                  className={buttonVariants({
+                    variant: 'primary',
+                    fullWidth: true,
+                    className: 'min-h-[44px] gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500',
+                  })}
+                >
+                  <span>Book a tour</span>
+                </a>
+              )}
               {contactActions.map((action, index) => (
                 <a
                   key={`${action.source}-${action.href}`}
@@ -181,9 +295,9 @@ export default function ShopDetails({ shop, premium, shopReviews = [] }: ShopDet
                     }
                   }}
                   className={buttonVariants({
-                    variant: index === 0 ? 'primary' : 'outline',
+                    variant: tourCount === 0 && index === 0 ? 'primary' : 'outline',
                     fullWidth: true,
-                    className: 'gap-2',
+                    className: 'min-h-[44px] gap-2',
                   })}
                 >
                   {renderContactActionIcon(action)}
@@ -193,8 +307,6 @@ export default function ShopDetails({ shop, premium, shopReviews = [] }: ShopDet
                   )}
                 </a>
               ))}
-
-              {/* Removed Share Shop per UI cleanup */}
             </div>
           )}
         </div>
@@ -204,8 +316,27 @@ export default function ShopDetails({ shop, premium, shopReviews = [] }: ShopDet
             <ShopReviewTeaser reviews={shopReviews} />
           </div>
         )}
-        {/* Available Motorcycles */}
-        <MotorcycleTable motorcycles={motorcycle_rentals} />
+        {/* Product Tab Switcher (Motorcycles | Tours) */}
+        <Suspense fallback={null}>
+          <TabUrlSync
+            tourCount={tourCount}
+            fleetCount={fleetCount}
+            onSyncTab={setActiveTab}
+          />
+        </Suspense>
+        <ShopProductTabs
+          shop={{
+            id: shop.id,
+            provider_name,
+            phone,
+            website,
+          }}
+          motorcycles={motorcycle_rentals}
+          tours={eligibleTours}
+          activeTab={activeTab}
+          onTabChange={handleTabChange}
+          sourcePage={pathname || '/'}
+        />
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
@@ -265,40 +396,6 @@ export default function ShopDetails({ shop, premium, shopReviews = [] }: ShopDet
                             </p>
                           )}
                         </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </CardContent>
-            </Card>
-          )}
-
-          {/* Tours */}
-          {rental_shop_tours.length > 0 && (
-            <Card>
-              <CardHeader>
-                <CardTitle as="h2" className="flex items-center gap-2">
-                  <MapIcon className="w-5 h-5" />
-                  Tours Available
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                <div className="space-y-4">
-                  {rental_shop_tours.map((tour) => (
-                    <div key={tour.id} className="border border-gray-200 rounded-lg p-4">
-                      <h3 className="font-semibold text-gray-900 mb-2">{tour.name}</h3>
-                      <div className="flex flex-wrap gap-4 text-sm text-gray-600">
-                        {tour.duration_text && (
-                          <span>Duration: {tour.duration_text}</span>
-                        )}
-                        {tour.distance_km && (
-                          <span>Distance: {tour.distance_km} km</span>
-                        )}
-                        {tour.price_text && (
-                          <span className="font-medium text-gray-900">
-                            Price: {tour.price_text}
-                          </span>
-                        )}
                       </div>
                     </div>
                   ))}
@@ -404,7 +501,7 @@ export default function ShopDetails({ shop, premium, shopReviews = [] }: ShopDet
           </Card>
 
           {/* Contact Information */}
-          <Card>
+          <Card id="shop-contact">
             <CardHeader>
               <CardTitle as="h2">Contact Information</CardTitle>
             </CardHeader>

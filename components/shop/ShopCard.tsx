@@ -21,6 +21,7 @@ import Button from '@/components/ui/Button'
 import { ShopWithDetails } from '@/services/shops'
 import { PremiumTier, PremiumStatus, PremiumFeatureConfig } from '@/types/premium-listings'
 import { getShopUrl } from '@/lib/utils/urls'
+import { isTourPubliclyEligible } from '@/lib/tours'
 import {
   isMiddleClickActivation,
   resolveShopContactActions,
@@ -64,8 +65,8 @@ export default function ShopCard({
   const businessStatus = shop.business_statuses
   const isVerified = businessStatus?.status_code === 'verified' || businessStatus?.status_code === 'active'
   
-  // Get services
-  const tours = shop.rental_shop_tours || []
+  // Get services (display-gated eligible tours)
+  const tours = (shop.tours || []).filter((tour) => isTourPubliclyEligible(tour))
   const serviceLocations = shop.rental_shop_service_locations || []
   const inclusions = shop.rental_shop_inclusions || []
 
@@ -249,15 +250,26 @@ export default function ShopCard({
         </CardHeader>
 
         <CardContent className={clsx('space-y-3', compact ? 'p-3 pt-0' : 'p-4 pt-0')}>
-          {/* Motorcycle count - prominent display */}
-          {shop.motorcycle_count !== undefined && shop.motorcycle_count > 0 && (
-            <div className="flex items-center gap-2">
-              <div className="flex items-center justify-center w-8 h-8 bg-gradient-to-br from-blue-500 to-purple-600 rounded-full shadow-md">
-                <span className="text-sm font-bold text-white">{shop.motorcycle_count}</span>
-              </div>
-              <span className="text-sm font-semibold text-gray-700">
-                {shop.motorcycle_count === 1 ? 'Model' : 'Models'} Available
-              </span>
+          {/* Motorcycle count & tour badge - prominent display */}
+          {((shop.motorcycle_count !== undefined && shop.motorcycle_count > 0) || tours.length > 0) && (
+            <div className="flex items-center flex-wrap gap-2">
+              {shop.motorcycle_count !== undefined && shop.motorcycle_count > 0 && (
+                <div className="flex items-center gap-2">
+                  <div className="flex items-center justify-center w-8 h-8 bg-gradient-to-br from-blue-500 to-purple-600 rounded-full shadow-md">
+                    <span className="text-sm font-bold text-white">{shop.motorcycle_count}</span>
+                  </div>
+                  <span className="text-sm font-semibold text-gray-700">
+                    {shop.motorcycle_count === 1 ? 'Model' : 'Models'} Available
+                  </span>
+                </div>
+              )}
+              {tours.length > 0 && !compact && (
+                <Badge variant="info" size="sm">
+                  {tours.every((t) => t.tour_type === 'guided')
+                    ? `Guided tours · ${tours.length}`
+                    : `Tours · ${tours.length}`}
+                </Badge>
+              )}
             </div>
           )}
 

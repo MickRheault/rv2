@@ -17,7 +17,8 @@ import {
   ClockIcon,
   GlobeAltIcon,
   SparklesIcon,
-  DocumentTextIcon
+  DocumentTextIcon,
+  InboxIcon
 } from '@heroicons/react/24/outline';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
@@ -55,6 +56,13 @@ function AdminDashboardContent() {
       icon: ExclamationTriangleIcon,
       color: 'bg-red-500',
       href: '/admin/flagged-content'
+    },
+    {
+      name: 'Tour Leads',
+      value: '...',
+      icon: InboxIcon,
+      color: 'bg-indigo-500',
+      href: '/admin/tours/leads'
     }
   ]);
 
@@ -68,10 +76,13 @@ function AdminDashboardContent() {
         // Load flagged content stats  
         const flaggedStats = await FlaggedContentService.getFlaggedContentStats();
 
-        // Load motorcycle and shop stats
-        const [motorcycleResult, shopResult] = await Promise.all([
+        // Load motorcycle, shop, and new tour leads stats
+        const [motorcycleResult, shopResult, tourLeadsRes] = await Promise.all([
           motorcycleService.getMotorcyclesForAdmin({ limit: 0 }), // Get count only
-          shopService.getShopsForAdmin({ limit: 0 }) // Get count only
+          shopService.getShopsForAdmin({ limit: 0 }), // Get count only
+          fetch('/api/admin/tours/leads?limit=1')
+            .then((res) => (res.ok ? res.json() : null))
+            .catch(() => null),
         ]);
 
         // Update stats with real data
@@ -85,6 +96,8 @@ function AdminDashboardContent() {
               return { ...stat, value: premiumStats.total_active_listings.toString() };
             case 'Flagged Content':
               return { ...stat, value: flaggedStats.total_pending.toString() };
+            case 'Tour Leads':
+              return { ...stat, value: String(tourLeadsRes?.newCount ?? 0) };
             default:
               return stat;
           }
@@ -105,6 +118,14 @@ function AdminDashboardContent() {
       href: '/admin/flagged-content',
       permission: 'content.moderate',
       color: 'border-red-200 hover:border-red-300'
+    },
+    {
+      name: 'Tour Leads',
+      description: 'Review incoming dated tour booking requests and forward to operators',
+      icon: InboxIcon,
+      href: '/admin/tours/leads',
+      permission: 'system.manage',
+      color: 'border-emerald-200 hover:border-emerald-300'
     },
     {
       name: 'Shop Reviews',
@@ -241,7 +262,7 @@ function AdminDashboardContent() {
         {/* Overview Stats */}
         <div className="mb-8">
           <h2 className="text-lg font-medium text-gray-900 mb-4">Platform Overview</h2>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-6">
             {stats.map((stat) => (
               <Card 
                 key={stat.name} 
@@ -294,7 +315,7 @@ function AdminDashboardContent() {
         {/* Data Management */}
         <div className="mb-8">
           <h2 className="text-lg font-medium text-gray-900 mb-4">Data Management</h2>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-6">
             {dataManagementActions.map((action) => (
               <Card 
                 key={action.name} 
