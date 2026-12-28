@@ -195,7 +195,7 @@ export default function TourCard({
                 'min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2',
             })}
           >
-            Book this tour
+            Check availability
           </button>
         )}
       </div>

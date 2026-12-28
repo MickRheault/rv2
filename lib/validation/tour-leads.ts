@@ -82,6 +82,7 @@ export const tourLeadSubmissionSchema = z.object({
   consented: z.literal(true, {
     errorMap: () => ({ message: 'Consent is required to submit a tour request' }),
   }),
+  include_similar_shops: z.boolean().optional().default(false),
   company_website: z.string().optional(),
 });
 

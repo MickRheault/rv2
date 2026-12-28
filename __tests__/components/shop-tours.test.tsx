@@ -332,38 +332,63 @@ describe('Shop Page Tours UI & Booking Flows', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 
     // 3. Request-form modal: open, Escape-to-close, reopen, validate, submit
-    const bookBtn = screen.getByRole('button', { name: 'Book this tour' });
-    fireEvent.click(bookBtn);
+    const checkBtn = screen.getByRole('button', { name: 'Check availability' });
+    fireEvent.click(checkBtn);
     expect(screen.getByRole('dialog')).toBeInTheDocument();
 
     // Escape closes modal
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 
-    // Reopen and test client validation
-    fireEvent.click(bookBtn);
-    fireEvent.click(screen.getByRole('button', { name: 'Send tour request' }));
+    // Reopen and test client validation + live error clearing
+    fireEvent.click(checkBtn);
+    expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/Your name/i)).toHaveAttribute('autocomplete', 'name');
+    expect(screen.getByLabelText(/^Email/i)).toHaveAttribute('autocomplete', 'email');
+    expect(screen.getByLabelText(/Phone \/ WhatsApp/i)).toHaveAttribute('autocomplete', 'tel');
+
+    // Message is collapsed by default and expands on toggle
+    expect(screen.queryByLabelText(/^Message/i)).not.toBeInTheDocument();
+    const messageToggle = screen.getByRole('button', {
+      name: /Add a question or bike preference/i,
+    });
+    expect(messageToggle).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(messageToggle);
+    expect(messageToggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByLabelText(/^Message/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Send free inquiry' }));
     expect(screen.getByText('Your name is required')).toBeInTheDocument();
 
-    // Fill valid fields and submit
-    const futureDate = new Date(Date.now() + 14 * 86_400_000).toISOString().slice(0, 10);
-    fireEvent.change(screen.getByLabelText(/Preferred start date/i), {
-      target: { value: futureDate },
-    });
-    fireEvent.change(screen.getByLabelText(/Number of riders/i), { target: { value: '2' } });
+    // Live error clearing when typing
     fireEvent.change(screen.getByLabelText(/Your name/i), { target: { value: 'Alex Rider' } });
-    fireEvent.change(screen.getByLabelText(/^Email/i), { target: { value: 'alex@example.com' } });
-    fireEvent.click(screen.getByRole('checkbox'));
+    expect(screen.queryByText('Your name is required')).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Send tour request' }));
+    // Date quick-pick + rider pill + multi-shop comparison opt-in
+    fireEvent.click(screen.getByRole('button', { name: 'Tomorrow' }));
+    fireEvent.click(screen.getByRole('button', { name: '2' }));
+    expect(screen.getByTestId('tour-lead-riders-value')).toHaveTextContent('2 riders');
+    fireEvent.change(screen.getByLabelText(/^Email/i), { target: { value: 'alex@example.com' } });
+    fireEvent.click(
+      screen.getByLabelText(/Also check similar tour shops in Chiang Mai/i)
+    );
+    fireEvent.click(screen.getByLabelText(/I agree Global Moto Rentals/i));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Send free inquiry' }));
 
     await waitFor(() => {
-      expect(
-        screen.getByText(
-          /Chiang Mai Bikes — we've received your request for Lead Form Tour\. Expect a reply within 24 hours\./i
-        )
-      ).toBeInTheDocument();
+      expect(screen.getByText('Inquiry sent!')).toBeInTheDocument();
+      expect(screen.getByText('alex@example.com')).toBeInTheDocument();
+      expect(screen.getByText('Yes (Chiang Mai)')).toBeInTheDocument();
     });
+
+    const leadFetchCall = (global.fetch as jest.Mock).mock.calls.find(
+      (call) => call[0] === '/api/tours/leads'
+    );
+    expect(leadFetchCall).toBeDefined();
+    const submittedPayload = JSON.parse(leadFetchCall[1].body);
+    expect(submittedPayload.riders).toBe(2);
+    expect(submittedPayload.include_similar_shops).toBe(true);
 
     expect(gtagMock).toHaveBeenCalledWith(
       'event',
@@ -474,17 +499,17 @@ describe('Shop Page Tours UI & Booking Flows', () => {
     });
     fireEvent.change(screen.getByLabelText(/Your name/i), { target: { value: 'Alex Rider' } });
     fireEvent.change(screen.getByLabelText(/^Email/i), { target: { value: 'alex@example.com' } });
-    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(screen.getByLabelText(/I agree Global Moto Rentals/i));
 
     // Start submit (fetch remains pending)
-    fireEvent.click(screen.getByRole('button', { name: 'Send tour request' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send free inquiry' }));
     await waitFor(() => {
       expect(screen.getByRole('button', { name: /Sending/i })).toBeDisabled();
     });
 
     // Escape, close button, and backdrop are all blocked while submitting
     fireEvent.keyDown(document, { key: 'Escape' });
-    const closeBtn = screen.getByRole('button', { name: 'Close booking dialog' });
+    const closeBtn = screen.getByRole('button', { name: 'Close availability dialog' });
     expect(closeBtn).toBeDisabled();
     fireEvent.click(closeBtn);
     const backdrop = document.querySelector('[aria-hidden="true"].fixed.inset-0') as HTMLElement;
@@ -513,8 +538,8 @@ describe('Shop Page Tours UI & Booking Flows', () => {
     });
 
     // Tour Beta must still show the blank form, NOT the success screen
-    expect(screen.queryByText(/we've received your request/i)).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Send tour request' })).toBeEnabled();
+    expect(screen.queryByText('Inquiry sent!')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Send free inquiry' })).toBeEnabled();
     expect(gtagMock).not.toHaveBeenCalledWith(
       'event',
       'tour_lead_submit',
@@ -569,5 +594,34 @@ describe('Shop Page Tours UI & Booking Flows', () => {
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(document.activeElement).toBe(triggerBtn);
+  });
+
+  it('focuses the preferred start date input on open and clamps the rider stepper to 1..20', async () => {
+    render(
+      <TourLeadModal
+        isOpen={true}
+        onClose={jest.fn()}
+        tour={makeTour()}
+        shop={{ id: 'shop-1', provider_name: 'Chiang Mai Bikes', cityName: 'Chiang Mai' }}
+        sourcePage="/shop/thailand/chiang-mai/chiang-mai-bikes"
+      />
+    );
+
+    const dateInput = screen.getByLabelText(/Preferred start date/i);
+    await waitFor(() => {
+      expect(document.activeElement).toBe(dateInput);
+    });
+
+    const decBtn = screen.getByRole('button', { name: 'Decrease riders' });
+    const incBtn = screen.getByRole('button', { name: 'Increase riders' });
+    expect(decBtn).toBeDisabled();
+    expect(screen.getByTestId('tour-lead-riders-value')).toHaveTextContent('1 rider');
+
+    fireEvent.click(incBtn);
+    expect(screen.getByTestId('tour-lead-riders-value')).toHaveTextContent('2 riders');
+    expect(decBtn).toBeEnabled();
+
+    fireEvent.click(screen.getByRole('button', { name: '4+' }));
+    expect(screen.getByTestId('tour-lead-riders-value')).toHaveTextContent('4 riders');
   });
 });

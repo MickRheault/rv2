@@ -177,6 +177,7 @@ export async function POST(request: NextRequest) {
           status: 'new',
           source_page: input.source_page,
           consented: true,
+          include_similar_shops: input.include_similar_shops,
           ip_hash: ipHash,
           user_agent: userAgent,
           notification_status: 'pending',
@@ -220,6 +221,7 @@ export async function POST(request: NextRequest) {
       email: input.email,
       phone: input.phone ?? null,
       message: input.message ?? null,
+      includeSimilarShops: input.include_similar_shops,
     });
 
     try {

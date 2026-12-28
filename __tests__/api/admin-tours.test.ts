@@ -513,6 +513,7 @@ describe('Admin Tour & Leads APIs', () => {
       status: 'new' as const,
       source_page: '/shop/thailand/chiang-mai/chiang-mai-bikes',
       consented: true,
+      include_similar_shops: idx % 2 === 1,
       ip_hash: 'hash',
       user_agent: null,
       admin_notes: null,
@@ -546,6 +547,7 @@ describe('Admin Tour & Leads APIs', () => {
       expect.objectContaining({ limit: 500, offset: 500 })
     );
     const csvText = await multiPageRes.text();
+    expect(csvText.split('\r\n')[0]).toContain('include_similar_shops');
     expect(csvText).toContain('Rider 1');
     expect(csvText).toContain('Rider 620');
 
@@ -576,6 +578,7 @@ describe('Admin Tour & Leads APIs', () => {
       status: 'new',
       source_page: '/shop/thailand/chiang-mai/chiang-mai-bikes',
       consented: true,
+      include_similar_shops: true,
       ip_hash: 'hash',
       user_agent: null,
       admin_notes: null,
