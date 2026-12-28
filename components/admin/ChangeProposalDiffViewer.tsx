@@ -2551,6 +2551,11 @@ export function ChangeProposalDiffViewer({
   const shopItems = items.filter((i) => i.entity_type === 'rental_shop');
   const tourItems = items.filter((i) => i.entity_type === 'tour');
 
+  const totalAddCount = items.filter((i) => i.action === 'add').length;
+  const totalUpdateCount = items.filter((i) => i.action === 'update').length;
+  const totalDelistCount = items.filter((i) => i.action === 'delist').length;
+  const totalUnchangedCount = items.filter((i) => i.action === 'unchanged').length;
+
   const readyChangeEntries = entries.filter((e) => e.disposition === 'ready_change');
   const unresolvedEntries = entries.filter((e) => e.disposition === 'unresolved');
   const unchangedReportEntries = entries.filter((e) => e.disposition === 'unchanged');
@@ -2730,7 +2735,7 @@ export function ChangeProposalDiffViewer({
   const displayedDuplicateCount =
     report?.serverCounts?.duplicateModels ?? duplicateReportEntries.length;
   const displayedUnchangedCount =
-    unchangedItems.length > 0 ? unchangedItems.length : displayedReportUnchangedCount;
+    totalUnchangedCount > 0 ? totalUnchangedCount : displayedReportUnchangedCount;
   const displayedUnresolvedCount =
     report?.serverCounts?.unresolvedModels ?? unresolvedEntries.length;
 
@@ -2796,13 +2801,13 @@ export function ChangeProposalDiffViewer({
 
           <div className="flex items-center gap-2 flex-wrap">
             <span className="px-2.5 py-1 rounded-full text-xs font-medium bg-indigo-50 text-indigo-700 border border-indigo-200">
-              +{addItems.length} New
+              +{totalAddCount} New
             </span>
             <span className="px-2.5 py-1 rounded-full text-xs font-medium bg-blue-50 text-blue-700 border border-blue-200">
-              ~{updateItems.length} Updated
+              ~{totalUpdateCount} Updated
             </span>
             <span className="px-2.5 py-1 rounded-full text-xs font-medium bg-amber-50 text-amber-700 border border-amber-200">
-              -{delistItems.length} Delisted
+              -{totalDelistCount} Delisted
             </span>
             <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-300">
               ={displayedUnchangedCount} Unchanged
