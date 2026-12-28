@@ -8,6 +8,7 @@ import {
   type OfferCalendarEligibility,
   type OfferDurationTerms,
 } from '@/lib/rental-offers';
+import type { ShopType } from '@/lib/tours';
 
 export const MAX_SEO_TITLE_LENGTH = 60;
 export const MAX_SEO_DESCRIPTION_LENGTH = 155;
@@ -782,16 +783,27 @@ export function generateShopSEO(shop: {
   description?: string;
   image?: string;
   rating?: number;
+  shopType?: ShopType;
+  tourCount?: number;
 }): SEOConfig {
-  const { name, location, city, country, description, image, rating } = shop;
+  const { name, location, city, country, description, image, rating, shopType, tourCount = 0 } = shop;
 
-  const shopName = normalizeWhitespace(name || 'Motorcycle Rental Shop');
+  const defaultShopLabel =
+    shopType === 'tour_operator' ? 'Motorcycle Tour Operator' : 'Motorcycle Rental Shop';
+  const shopName = normalizeWhitespace(name || defaultShopLabel);
   const cleanCity = city ? normalizeWhitespace(city) : '';
   const cleanCountry = country ? normalizeWhitespace(country) : '';
   const locationText =
     cleanCity && cleanCountry ? `${cleanCity}, ${cleanCountry}` : normalizeWhitespace(location || '');
 
-  const withFullLocation = locationText ? `${shopName} - ${locationText}` : shopName;
+  const withFullLocation =
+    shopType === 'tour_operator'
+      ? locationText
+        ? `${shopName} Motorcycle Tours - ${locationText}`
+        : `${shopName} Motorcycle Tours`
+      : locationText
+        ? `${shopName} - ${locationText}`
+        : shopName;
   const withCityOnly = cleanCity ? `${shopName} - ${cleanCity}` : shopName;
   const withBrand = `${withFullLocation} | ${SITE_CONFIG.name}`;
 
@@ -809,22 +821,47 @@ export function generateShopSEO(shop: {
   const ratingText = rating ? ` (${rating.toFixed(1)}/5)` : '';
   const locationInText = locationText ? ` in ${locationText}` : '';
   const cleanedDescription = description ? normalizeWhitespace(description) : '';
-  const fallbackDescription = `Rent motorcycles from ${shopName}${locationInText}${ratingText}. Browse available bikes, compare daily rental rates and conditions, and contact the shop directly.`;
+  const tourWord = tourCount === 1 ? 'tour' : 'tours';
+
+  let fallbackDescription: string;
+  if (shopType === 'tour_operator') {
+    const countPhrase = tourCount > 0 ? `${tourCount} guided motorcycle ${tourWord}` : 'guided motorcycle tours';
+    fallbackDescription = `Explore ${countPhrase} with ${shopName}${locationInText}${ratingText}. Compare tour durations, pricing, and request a booking directly.`;
+  } else if (shopType === 'both') {
+    const countPhrase = tourCount > 0 ? `${tourCount} guided ${tourWord}` : 'guided tours';
+    fallbackDescription = `Rent motorcycles and book ${countPhrase} from ${shopName}${locationInText}${ratingText}. Browse bikes, compare rates and tour options, and contact the shop directly.`;
+  } else {
+    fallbackDescription = `Rent motorcycles from ${shopName}${locationInText}${ratingText}. Browse available bikes, compare daily rental rates and conditions, and contact the shop directly.`;
+  }
+
   const chosenDescription =
     cleanedDescription.length >= 80 ? cleanedDescription : fallbackDescription;
+
+  const keywords =
+    shopType === 'tour_operator'
+      ? [
+          cleanCity ? `motorcycle tours ${cleanCity.toLowerCase()}` : '',
+          cleanCountry ? `guided motorcycle tours ${cleanCountry.toLowerCase()}` : '',
+          shopName.toLowerCase(),
+          'motorcycle tours',
+          'tour operator',
+          locationText ? `tours ${locationText.toLowerCase()}` : '',
+        ]
+      : [
+          cleanCity ? `motorcycle rental ${cleanCity.toLowerCase()}` : '',
+          cleanCountry ? `bike hire ${cleanCountry.toLowerCase()}` : '',
+          shopName.toLowerCase(),
+          'rental shop',
+          'motorcycle dealer',
+          ...(shopType === 'both' ? ['motorcycle tours', 'guided tours'] : []),
+          locationText ? `bikes ${locationText.toLowerCase()}` : '',
+        ];
 
   return {
     title,
     disableBrandSuffix: true,
     description: formatSEODescription(chosenDescription, MAX_SEO_DESCRIPTION_LENGTH),
-    keywords: [
-      cleanCity ? `motorcycle rental ${cleanCity.toLowerCase()}` : '',
-      cleanCountry ? `bike hire ${cleanCountry.toLowerCase()}` : '',
-      shopName.toLowerCase(),
-      'rental shop',
-      'motorcycle dealer',
-      locationText ? `bikes ${locationText.toLowerCase()}` : '',
-    ].filter(Boolean) as string[],
+    keywords: keywords.filter(Boolean) as string[],
     images: image ? [image] : undefined,
     type: 'article',
   };

@@ -98,7 +98,8 @@ export interface DiffViewerItem {
     | 'rental_shop'
     | 'rental_rate_tier'
     | 'motorcycle_condition'
-    | 'rental_shop_inclusion';
+    | 'rental_shop_inclusion'
+    | 'tour';
   action: 'add' | 'update' | 'delist' | 'unchanged';
   entity_id: string | null;
   brand_name: string | null;
@@ -2548,6 +2549,7 @@ export function ChangeProposalDiffViewer({
     (i) => i.entity_type === 'motorcycle' && i.action === 'unchanged'
   );
   const shopItems = items.filter((i) => i.entity_type === 'rental_shop');
+  const tourItems = items.filter((i) => i.entity_type === 'tour');
 
   const readyChangeEntries = entries.filter((e) => e.disposition === 'ready_change');
   const unresolvedEntries = entries.filter((e) => e.disposition === 'unresolved');
@@ -3898,6 +3900,356 @@ export function ChangeProposalDiffViewer({
                         condUnchanged
                       )}
                     </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </Card>
+      )}
+      {/* 5. Tours Diff Section */}
+      {tourItems.length > 0 && (
+        <Card data-testid="tour-proposal-diff-section">
+          <div className="flex items-center gap-2 mb-4 pb-2 border-b border-gray-100">
+            <ClipboardDocumentListIcon className="w-5 h-5 text-emerald-600" />
+            <h3 className="text-base font-semibold text-gray-900">
+              Tours ({tourItems.length})
+            </h3>
+          </div>
+          <div className="divide-y divide-gray-100">
+            {tourItems.map((item) => {
+              const orig = item.original_data || {};
+              const base = item.baseline_data || {};
+              const prop = item.proposed_data || {};
+              const before = { ...base, ...orig };
+              const tourName = prop.name || before.name || item.model_name || 'Untitled Tour';
+
+              const trackedFields: Array<{ key: string; label: string }> = [
+                { key: 'slug', label: 'Slug' },
+                { key: 'name', label: 'Name' },
+                { key: 'status', label: 'Status' },
+                { key: 'summary', label: 'Summary' },
+                { key: 'description', label: 'Description' },
+                { key: 'tour_type', label: 'Tour Type' },
+                { key: 'riding', label: 'Riding' },
+                { key: 'style', label: 'Style' },
+                { key: 'bike_included', label: 'Bike Included' },
+                { key: 'duration_days', label: 'Duration Days' },
+                { key: 'duration_nights', label: 'Duration Nights' },
+                { key: 'duration_hours', label: 'Duration Hours' },
+                { key: 'duration_text', label: 'Duration Text' },
+                { key: 'distance_km', label: 'Distance (km)' },
+                { key: 'group_min', label: 'Group Min' },
+                { key: 'group_max', label: 'Group Max' },
+                { key: 'difficulty', label: 'Difficulty' },
+                { key: 'languages', label: 'Languages' },
+                { key: 'start_city_id', label: 'Start City ID' },
+                { key: 'end_city_id', label: 'End City ID' },
+                { key: 'best_season', label: 'Best Season' },
+                { key: 'included', label: 'Included' },
+                { key: 'excluded', label: 'Excluded' },
+                { key: 'highlights', label: 'Highlights' },
+                { key: 'itinerary', label: 'Itinerary' },
+                { key: 'images', label: 'Images' },
+                { key: 'booking_mode', label: 'Booking Mode' },
+                { key: 'booking_url', label: 'Booking URL' },
+                { key: 'price_note', label: 'Price Note' },
+                { key: 'source_url', label: 'Source URL' },
+                { key: 'source_name', label: 'Source Name' },
+                { key: 'last_crawled_at', label: 'Last Crawled At' },
+              ];
+
+              const trackedKeys = new Set(trackedFields.map((f) => f.key));
+              const omittedTourKeys = new Set([
+                'prices',
+                'tour_prices',
+                'extras',
+                'tour_extras',
+                'shop_id',
+                'shopId',
+              ]);
+              const extraProposedFields = Object.keys(prop)
+                .filter((k) => !trackedKeys.has(k) && !omittedTourKeys.has(k))
+                .map((k) => ({ key: k, label: k }));
+              const allTourFields = [...trackedFields, ...extraProposedFields];
+
+              const renderTourFieldValue = (val: unknown) => {
+                if (val === null || val === undefined) {
+                  return <span>(empty)</span>;
+                }
+                if (Array.isArray(val)) {
+                  if (val.length === 0) return <span>(empty list)</span>;
+                  const allPrimitives = val.every(
+                    (entry) =>
+                      entry === null ||
+                      typeof entry === 'string' ||
+                      typeof entry === 'number' ||
+                      typeof entry === 'boolean'
+                  );
+                  if (allPrimitives) {
+                    return <span className="whitespace-pre-wrap">{val.join(', ')}</span>;
+                  }
+                  return (
+                    <pre className="mt-1 p-2 rounded bg-white/80 border border-gray-200 font-mono text-[11px] whitespace-pre-wrap break-all overflow-x-auto">
+                      {JSON.stringify(val, null, 2)}
+                    </pre>
+                  );
+                }
+                if (typeof val === 'object') {
+                  return (
+                    <pre className="mt-1 p-2 rounded bg-white/80 border border-gray-200 font-mono text-[11px] whitespace-pre-wrap break-all overflow-x-auto">
+                      {JSON.stringify(val, null, 2)}
+                    </pre>
+                  );
+                }
+                return <span className="whitespace-pre-wrap break-words">{String(val)}</span>;
+              };
+
+              const oldPrices: any[] = Array.isArray(before.prices)
+                ? before.prices
+                : Array.isArray(before.tour_prices)
+                  ? before.tour_prices
+                  : [];
+              const newPrices: any[] | null = Array.isArray(prop.prices)
+                ? prop.prices
+                : Array.isArray(prop.tour_prices)
+                  ? prop.tour_prices
+                  : null;
+
+              const oldExtras: any[] = Array.isArray(before.extras)
+                ? before.extras
+                : Array.isArray(before.tour_extras)
+                  ? before.tour_extras
+                  : [];
+              const newExtras: any[] | null = Array.isArray(prop.extras)
+                ? prop.extras
+                : Array.isArray(prop.tour_extras)
+                  ? prop.tour_extras
+                  : null;
+
+              return (
+                <div key={item.id} className="py-4 flex items-start gap-3">
+                  {item.status === 'pending' && (
+                    <Checkbox
+                      checked={selectedIds.has(item.id)}
+                      onChange={() => toggleItem(item.id)}
+                    />
+                  )}
+                  <div className="flex-1 min-w-0 space-y-3">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <Badge
+                        variant={
+                          item.action === 'add'
+                            ? 'success'
+                            : item.action === 'delist'
+                              ? 'danger'
+                              : 'info'
+                        }
+                        size="sm"
+                      >
+                        {item.action.toUpperCase()}
+                      </Badge>
+                      <span className="font-semibold text-gray-900">{tourName}</span>
+                      {renderItemDecisionBadge(item.status)}
+                    </div>
+
+                    {item.action === 'delist' ? (
+                      <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded px-2.5 py-1.5">
+                        Soft-delist: sets tour status to <strong>unavailable</strong> (preserves
+                        existing Tour Leads).
+                      </p>
+                    ) : (
+                      <>
+                        {/* Side-by-side field changes */}
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs">
+                          {allTourFields.map(({ key, label }) => {
+                            const hasProp = Object.prototype.hasOwnProperty.call(prop, key);
+                            if (!hasProp && item.action === 'update') return null;
+                            const oldVal = before[key];
+                            const newVal = prop[key];
+                            if (oldVal == null && newVal == null) return null;
+                            const changed = JSON.stringify(oldVal ?? null) !== JSON.stringify(newVal ?? null);
+                            const isStructured =
+                              (typeof newVal === 'object' && newVal !== null) ||
+                              (typeof oldVal === 'object' && oldVal !== null) ||
+                              key === 'description';
+                            return (
+                              <div
+                                key={key}
+                                className={`rounded border px-2.5 py-1.5 ${
+                                  isStructured ? 'md:col-span-2' : ''
+                                } ${
+                                  changed
+                                    ? 'bg-blue-50/60 border-blue-200'
+                                    : 'bg-gray-50 border-gray-200'
+                                }`}
+                              >
+                                <span className="font-medium text-gray-900">{label}: </span>
+                                {item.action === 'update' && changed && (
+                                  <>
+                                    <span className="line-through text-red-600">
+                                      {renderTourFieldValue(oldVal)}
+                                    </span>{' '}
+                                    <span>→ </span>
+                                  </>
+                                )}
+                                <span className="font-semibold text-gray-900">
+                                  {renderTourFieldValue(newVal)}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+
+                        {/* Tour Prices table diff */}
+                        {(oldPrices.length > 0 || (newPrices && newPrices.length > 0)) && (
+                          <div className="space-y-1.5">
+                            <div className="text-xs font-semibold text-gray-800">
+                              Tour Prices Diff
+                            </div>
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                              {item.action === 'update' && (
+                                <div className="rounded border border-gray-200 p-2 bg-gray-50">
+                                  <div className="font-medium text-gray-600 mb-1">
+                                    Current ({oldPrices.length})
+                                  </div>
+                                  {oldPrices.length === 0 ? (
+                                    <p className="text-gray-400">None</p>
+                                  ) : (
+                                    <table className="w-full text-left">
+                                      <thead>
+                                        <tr className="text-gray-500 border-b">
+                                          <th className="py-1 pr-2">Label</th>
+                                          <th className="py-1 pr-2">Amount</th>
+                                          <th className="py-1 pr-2">Basis</th>
+                                          <th className="py-1">Unit</th>
+                                        </tr>
+                                      </thead>
+                                      <tbody>
+                                        {oldPrices.map((p: any, idx: number) => (
+                                          <tr key={idx} className="border-b last:border-0">
+                                            <td className="py-1 pr-2">{p.label}</td>
+                                            <td className="py-1 pr-2 font-mono">
+                                              {p.is_from ? 'From ' : ''}
+                                              {p.amount} {p.currency}
+                                            </td>
+                                            <td className="py-1 pr-2">{p.basis}</td>
+                                            <td className="py-1">{p.unit}</td>
+                                          </tr>
+                                        ))}
+                                      </tbody>
+                                    </table>
+                                  )}
+                                </div>
+                              )}
+                              <div className="rounded border border-blue-200 p-2 bg-blue-50/40">
+                                <div className="font-medium text-blue-800 mb-1">
+                                  Proposed ({(newPrices ?? oldPrices).length})
+                                </div>
+                                {(newPrices ?? oldPrices).length === 0 ? (
+                                  <p className="text-gray-400">None</p>
+                                ) : (
+                                  <table className="w-full text-left">
+                                    <thead>
+                                      <tr className="text-gray-500 border-b">
+                                        <th className="py-1 pr-2">Label</th>
+                                        <th className="py-1 pr-2">Amount</th>
+                                        <th className="py-1 pr-2">Basis</th>
+                                        <th className="py-1">Unit</th>
+                                      </tr>
+                                    </thead>
+                                    <tbody>
+                                      {(newPrices ?? oldPrices).map((p: any, idx: number) => (
+                                        <tr key={idx} className="border-b last:border-0">
+                                          <td className="py-1 pr-2">{p.label}</td>
+                                          <td className="py-1 pr-2 font-mono font-semibold">
+                                            {p.is_from ? 'From ' : ''}
+                                            {p.amount} {p.currency}
+                                          </td>
+                                          <td className="py-1 pr-2">{p.basis}</td>
+                                          <td className="py-1">{p.unit}</td>
+                                        </tr>
+                                      ))}
+                                    </tbody>
+                                  </table>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Tour Extras table diff */}
+                        {(oldExtras.length > 0 || (newExtras && newExtras.length > 0)) && (
+                          <div className="space-y-1.5">
+                            <div className="text-xs font-semibold text-gray-800">
+                              Tour Extras Diff
+                            </div>
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                              {item.action === 'update' && (
+                                <div className="rounded border border-gray-200 p-2 bg-gray-50">
+                                  <div className="font-medium text-gray-600 mb-1">
+                                    Current ({oldExtras.length})
+                                  </div>
+                                  {oldExtras.length === 0 ? (
+                                    <p className="text-gray-400">None</p>
+                                  ) : (
+                                    <table className="w-full text-left">
+                                      <thead>
+                                        <tr className="text-gray-500 border-b">
+                                          <th className="py-1 pr-2">Name</th>
+                                          <th className="py-1 pr-2">Amount</th>
+                                          <th className="py-1">Unit</th>
+                                        </tr>
+                                      </thead>
+                                      <tbody>
+                                        {oldExtras.map((ex: any, idx: number) => (
+                                          <tr key={idx} className="border-b last:border-0">
+                                            <td className="py-1 pr-2">{ex.name}</td>
+                                            <td className="py-1 pr-2 font-mono">
+                                              {ex.amount} {ex.currency}
+                                            </td>
+                                            <td className="py-1">{ex.unit}</td>
+                                          </tr>
+                                        ))}
+                                      </tbody>
+                                    </table>
+                                  )}
+                                </div>
+                              )}
+                              <div className="rounded border border-blue-200 p-2 bg-blue-50/40">
+                                <div className="font-medium text-blue-800 mb-1">
+                                  Proposed ({(newExtras ?? oldExtras).length})
+                                </div>
+                                {(newExtras ?? oldExtras).length === 0 ? (
+                                  <p className="text-gray-400">None</p>
+                                ) : (
+                                  <table className="w-full text-left">
+                                    <thead>
+                                      <tr className="text-gray-500 border-b">
+                                        <th className="py-1 pr-2">Name</th>
+                                        <th className="py-1 pr-2">Amount</th>
+                                        <th className="py-1">Unit</th>
+                                      </tr>
+                                    </thead>
+                                    <tbody>
+                                      {(newExtras ?? oldExtras).map((ex: any, idx: number) => (
+                                        <tr key={idx} className="border-b last:border-0">
+                                          <td className="py-1 pr-2">{ex.name}</td>
+                                          <td className="py-1 pr-2 font-mono font-semibold">
+                                            {ex.amount} {ex.currency}
+                                          </td>
+                                          <td className="py-1">{ex.unit}</td>
+                                        </tr>
+                                      ))}
+                                    </tbody>
+                                  </table>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        )}
+                      </>
+                    )}
                   </div>
                 </div>
               );

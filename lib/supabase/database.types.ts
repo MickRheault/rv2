@@ -183,7 +183,7 @@ export type Database = {
           created_at: string
           diff_summary: Json | null
           entity_id: string | null
-          entity_type: 'motorcycle' | 'rental_shop' | 'rental_rate_tier' | 'motorcycle_condition' | 'rental_shop_inclusion'
+          entity_type: 'motorcycle' | 'rental_shop' | 'rental_rate_tier' | 'motorcycle_condition' | 'rental_shop_inclusion' | 'tour'
           id: string
           model_name: string | null
           original_data: Json | null
@@ -198,7 +198,7 @@ export type Database = {
           created_at?: string
           diff_summary?: Json | null
           entity_id?: string | null
-          entity_type: 'motorcycle' | 'rental_shop' | 'rental_rate_tier' | 'motorcycle_condition' | 'rental_shop_inclusion'
+          entity_type: 'motorcycle' | 'rental_shop' | 'rental_rate_tier' | 'motorcycle_condition' | 'rental_shop_inclusion' | 'tour'
           id?: string
           model_name?: string | null
           original_data?: Json | null
@@ -1909,6 +1909,341 @@ export type Database = {
         }
         Relationships: []
       }
+      tours: {
+        Row: {
+          best_season: string | null
+          bike_included: boolean | null
+          booking_mode: 'request_form' | 'outbound_link' | 'contact_only'
+          booking_url: string | null
+          created_at: string
+          description: string | null
+          difficulty: number | null
+          distance_km: number | null
+          duration_days: number | null
+          duration_hours: number | null
+          duration_nights: number | null
+          duration_text: string | null
+          end_city_id: string | null
+          excluded: string[]
+          group_max: number | null
+          group_min: number | null
+          highlights: string[]
+          id: string
+          images: Json
+          included: string[]
+          itinerary: Json | null
+          languages: string[]
+          last_crawled_at: string | null
+          name: string
+          price_note: string | null
+          riding: 'on_road' | 'off_road' | 'mixed' | null
+          shop_id: string
+          slug: string
+          source_name: string | null
+          source_url: string | null
+          start_city_id: string | null
+          status: 'draft' | 'active' | 'unavailable'
+          style: 'day_trip' | 'multi_day' | 'loop' | 'enduro' | 'scooter' | null
+          summary: string | null
+          tour_type: 'guided' | 'self_guided' | 'rider_training' | null
+          updated_at: string
+        }
+        Insert: {
+          best_season?: string | null
+          bike_included?: boolean | null
+          booking_mode?: 'request_form' | 'outbound_link' | 'contact_only'
+          booking_url?: string | null
+          created_at?: string
+          description?: string | null
+          difficulty?: number | null
+          distance_km?: number | null
+          duration_days?: number | null
+          duration_hours?: number | null
+          duration_nights?: number | null
+          duration_text?: string | null
+          end_city_id?: string | null
+          excluded?: string[]
+          group_max?: number | null
+          group_min?: number | null
+          highlights?: string[]
+          id?: string
+          images?: Json
+          included?: string[]
+          itinerary?: Json | null
+          languages?: string[]
+          last_crawled_at?: string | null
+          name: string
+          price_note?: string | null
+          riding?: 'on_road' | 'off_road' | 'mixed' | null
+          shop_id: string
+          slug: string
+          source_name?: string | null
+          source_url?: string | null
+          start_city_id?: string | null
+          status?: 'draft' | 'active' | 'unavailable'
+          style?: 'day_trip' | 'multi_day' | 'loop' | 'enduro' | 'scooter' | null
+          summary?: string | null
+          tour_type?: 'guided' | 'self_guided' | 'rider_training' | null
+          updated_at?: string
+        }
+        Update: {
+          best_season?: string | null
+          bike_included?: boolean | null
+          booking_mode?: 'request_form' | 'outbound_link' | 'contact_only'
+          booking_url?: string | null
+          created_at?: string
+          description?: string | null
+          difficulty?: number | null
+          distance_km?: number | null
+          duration_days?: number | null
+          duration_hours?: number | null
+          duration_nights?: number | null
+          duration_text?: string | null
+          end_city_id?: string | null
+          excluded?: string[]
+          group_max?: number | null
+          group_min?: number | null
+          highlights?: string[]
+          id?: string
+          images?: Json
+          included?: string[]
+          itinerary?: Json | null
+          languages?: string[]
+          last_crawled_at?: string | null
+          name?: string
+          price_note?: string | null
+          riding?: 'on_road' | 'off_road' | 'mixed' | null
+          shop_id?: string
+          slug?: string
+          source_name?: string | null
+          source_url?: string | null
+          start_city_id?: string | null
+          status?: 'draft' | 'active' | 'unavailable'
+          style?: 'day_trip' | 'multi_day' | 'loop' | 'enduro' | 'scooter' | null
+          summary?: string | null
+          tour_type?: 'guided' | 'self_guided' | 'rider_training' | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "tours_shop_id_fkey"
+            columns: ["shop_id"]
+            isOneToOne: false
+            referencedRelation: "rental_shops"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "tours_start_city_id_fkey"
+            columns: ["start_city_id"]
+            isOneToOne: false
+            referencedRelation: "cities"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "tours_end_city_id_fkey"
+            columns: ["end_city_id"]
+            isOneToOne: false
+            referencedRelation: "cities"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      tour_prices: {
+        Row: {
+          amount: number
+          basis: 'rental_included' | 'own_bike' | 'pillion' | 'support_vehicle' | 'extra' | 'unknown'
+          bike_model: string | null
+          created_at: string
+          currency: string
+          id: string
+          is_from: boolean
+          label: string
+          riders_max: number | null
+          riders_min: number | null
+          room: 'single_shared' | 'single_private' | 'twin_shared' | 'na'
+          sort_order: number
+          source_text: string | null
+          supplier_label: string | null
+          tour_id: string
+          unit: 'per_person' | 'per_rider' | 'per_group' | 'per_day'
+          updated_at: string
+        }
+        Insert: {
+          amount: number
+          basis?: 'rental_included' | 'own_bike' | 'pillion' | 'support_vehicle' | 'extra' | 'unknown'
+          bike_model?: string | null
+          created_at?: string
+          currency: string
+          id?: string
+          is_from?: boolean
+          label: string
+          riders_max?: number | null
+          riders_min?: number | null
+          room?: 'single_shared' | 'single_private' | 'twin_shared' | 'na'
+          sort_order?: number
+          source_text?: string | null
+          supplier_label?: string | null
+          tour_id: string
+          unit: 'per_person' | 'per_rider' | 'per_group' | 'per_day'
+          updated_at?: string
+        }
+        Update: {
+          amount?: number
+          basis?: 'rental_included' | 'own_bike' | 'pillion' | 'support_vehicle' | 'extra' | 'unknown'
+          bike_model?: string | null
+          created_at?: string
+          currency?: string
+          id?: string
+          is_from?: boolean
+          label?: string
+          riders_max?: number | null
+          riders_min?: number | null
+          room?: 'single_shared' | 'single_private' | 'twin_shared' | 'na'
+          sort_order?: number
+          source_text?: string | null
+          supplier_label?: string | null
+          tour_id?: string
+          unit?: 'per_person' | 'per_rider' | 'per_group' | 'per_day'
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "tour_prices_tour_id_fkey"
+            columns: ["tour_id"]
+            isOneToOne: false
+            referencedRelation: "tours"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      tour_extras: {
+        Row: {
+          amount: number
+          created_at: string
+          currency: string
+          id: string
+          name: string
+          note: string | null
+          sort_order: number
+          tour_id: string
+          unit: 'per_day' | 'total' | 'per_person'
+          updated_at: string
+        }
+        Insert: {
+          amount: number
+          created_at?: string
+          currency: string
+          id?: string
+          name: string
+          note?: string | null
+          sort_order?: number
+          tour_id: string
+          unit: 'per_day' | 'total' | 'per_person'
+          updated_at?: string
+        }
+        Update: {
+          amount?: number
+          created_at?: string
+          currency?: string
+          id?: string
+          name?: string
+          note?: string | null
+          sort_order?: number
+          tour_id?: string
+          unit?: 'per_day' | 'total' | 'per_person'
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "tour_extras_tour_id_fkey"
+            columns: ["tour_id"]
+            isOneToOne: false
+            referencedRelation: "tours"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      tour_leads: {
+        Row: {
+          admin_notes: string | null
+          consented: boolean
+          created_at: string
+          email: string
+          id: string
+          ip_hash: string
+          message: string | null
+          name: string
+          notification_status: 'pending' | 'sent' | 'failed' | 'skipped'
+          phone: string | null
+          requested_date: string
+          riders: number
+          shop_id: string
+          source_page: string
+          status: 'new' | 'contacted' | 'quoted' | 'won' | 'lost'
+          tour_id: string | null
+          tour_name_snapshot: string
+          updated_at: string
+          user_agent: string | null
+        }
+        Insert: {
+          admin_notes?: string | null
+          consented: boolean
+          created_at?: string
+          email: string
+          id?: string
+          ip_hash: string
+          message?: string | null
+          name: string
+          notification_status?: 'pending' | 'sent' | 'failed' | 'skipped'
+          phone?: string | null
+          requested_date: string
+          riders: number
+          shop_id: string
+          source_page: string
+          status?: 'new' | 'contacted' | 'quoted' | 'won' | 'lost'
+          tour_id?: string | null
+          tour_name_snapshot: string
+          updated_at?: string
+          user_agent?: string | null
+        }
+        Update: {
+          admin_notes?: string | null
+          consented?: boolean
+          created_at?: string
+          email?: string
+          id?: string
+          ip_hash?: string
+          message?: string | null
+          name?: string
+          notification_status?: 'pending' | 'sent' | 'failed' | 'skipped'
+          phone?: string | null
+          requested_date?: string
+          riders?: number
+          shop_id?: string
+          source_page?: string
+          status?: 'new' | 'contacted' | 'quoted' | 'won' | 'lost'
+          tour_id?: string | null
+          tour_name_snapshot?: string
+          updated_at?: string
+          user_agent?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "tour_leads_tour_id_fkey"
+            columns: ["tour_id"]
+            isOneToOne: false
+            referencedRelation: "tours"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "tour_leads_shop_id_fkey"
+            columns: ["shop_id"]
+            isOneToOne: false
+            referencedRelation: "rental_shops"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
     }
     Views: {
       [_ in never]: never
@@ -1920,6 +2255,10 @@ export type Database = {
       }
       replace_motorcycle_rental_offers: {
         Args: { p_motorcycle_id: string; p_payload: Json }
+        Returns: Json
+      }
+      save_tour_with_pricing: {
+        Args: { p_tour: Json; p_prices?: Json; p_extras?: Json }
         Returns: Json
       }
       authorize: {

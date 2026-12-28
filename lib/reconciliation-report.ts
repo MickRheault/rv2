@@ -1043,7 +1043,7 @@ export function normalizeScopeForComparison(scope: any): string {
 export interface NormalizedActionableItemSummary {
   index: number;
   clientItemId: string | null;
-  entityType: 'motorcycle' | 'rental_shop';
+  entityType: 'motorcycle' | 'rental_shop' | 'tour';
   action: 'add' | 'update' | 'delist';
   entityId: string | null;
   brandName: string | null;

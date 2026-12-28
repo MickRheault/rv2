@@ -1,7 +1,6 @@
 'use client';
 
 import { RentalShopConditionsModal } from '@/components/admin/RentalShopConditionsModal';
-import { RentalShopToursModal } from '@/components/admin/RentalShopToursModal';
 import { RentalShopCrawlerModal } from '@/components/admin/RentalShopCrawlerModal';
 import { useState, useEffect, useCallback } from 'react';
 import { shopService, ShopWithDetails } from '@/services/shops';
@@ -23,6 +22,7 @@ import {
 import Link from 'next/link';
 import { Database } from '@/lib/supabase/database.types';
 import type { ShopReviewCountSummary } from '@/services/shop-reviews';
+import type { TourCountSummary } from '@/services/tours';
 
 type ShopInsert = Database['public']['Tables']['rental_shops']['Insert'];
 type ShopUpdate = Database['public']['Tables']['rental_shops']['Update'];
@@ -51,6 +51,7 @@ function generateSlug(name: string): string {
 function ShopsAdminContent() {
   const [shops, setShops] = useState<ShopWithDetails[]>([]);
   const [reviewCounts, setReviewCounts] = useState<Record<string, ShopReviewCountSummary>>({});
+  const [tourCounts, setTourCounts] = useState<Record<string, TourCountSummary>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -61,8 +62,6 @@ function ShopsAdminContent() {
   const [editingShop, setEditingShop] = useState<ShopWithDetails | null>(null);
   const [showConditionsModal, setShowConditionsModal] = useState(false);
   const [conditionsShop, setConditionsShop] = useState<{ id: string; name: string } | null>(null);
-  const [showToursModal, setShowToursModal] = useState(false);
-  const [toursShop, setToursShop] = useState<{ id: string; name: string } | null>(null);
   const [showCrawlerModal, setShowCrawlerModal] = useState(false);
   const [crawlerShop, setCrawlerShop] = useState<{ id: string; name: string; website?: string | null } | null>(null);
   
@@ -141,8 +140,17 @@ function ShopsAdminContent() {
           .catch(() => {
             // Non-blocking review badge fetch
           });
+        fetch(`/api/admin/tours?countsForShopIds=${encodeURIComponent(ids.join(','))}`)
+          .then((res) => (res.ok ? res.json() : null))
+          .then((data) => {
+            if (data?.counts) setTourCounts(data.counts);
+          })
+          .catch(() => {
+            // Non-blocking tour badge fetch
+          });
       } else {
         setReviewCounts({});
+        setTourCounts({});
       }
     } catch (error) {
       console.error('Error loading shops:', error);
@@ -359,16 +367,6 @@ function ShopsAdminContent() {
   const handleCloseConditionsModal = () => {
     setShowConditionsModal(false);
     setConditionsShop(null);
-  };
-
-  const handleManageTours = (shop: ShopWithDetails) => {
-    setToursShop({ id: shop.id, name: shop.provider_name });
-    setShowToursModal(true);
-  };
-
-  const handleCloseToursModal = () => {
-    setShowToursModal(false);
-    setToursShop(null);
   };
 
   const handleManageCrawler = (shop: ShopWithDetails) => {
@@ -699,14 +697,33 @@ function ShopsAdminContent() {
                               >
                                 <AdjustmentsHorizontalIcon className="w-4 h-4" />
                               </Button>
-                              <Button 
-                                variant="ghost" 
-                                size="sm"
-                                onClick={() => handleManageTours(shop)}
+                              <Link
+                                href={`/admin/shops/${shop.id}/tours`}
                                 title="Manage Tours"
                               >
-                                🗺️
-                              </Button>
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  className="inline-flex items-center gap-1 text-emerald-700 hover:bg-emerald-50"
+                                >
+                                  <span aria-hidden="true">🗺️</span>
+                                  <span className="text-xs font-medium">
+                                    Tours ({tourCounts[shop.id]?.active ?? 0}/{tourCounts[shop.id]?.total ?? 0})
+                                  </span>
+                                </Button>
+                              </Link>
+                              <Link
+                                href={`/admin/tours/leads?shopId=${shop.id}`}
+                                title="Shop Tour Leads"
+                              >
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  className="text-xs text-gray-600 hover:bg-gray-100"
+                                >
+                                  Leads
+                                </Button>
+                              </Link>
                               <Button 
                                 variant="ghost" 
                                 size="sm"
@@ -1077,16 +1094,6 @@ function ShopsAdminContent() {
           isOpen={showConditionsModal}
           onClose={handleCloseConditionsModal}
           shop={conditionsShop}
-        />
-      )}
-
-      {/* Rental Shop Tours Modal */}
-      {toursShop && (
-        <RentalShopToursModal
-          isOpen={showToursModal}
-          onClose={handleCloseToursModal}
-          shopId={toursShop.id}
-          shopName={toursShop.name}
         />
       )}
 

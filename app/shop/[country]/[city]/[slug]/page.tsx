@@ -18,6 +18,7 @@ import {
   generateShopMotorcycleSchemas,
 } from '@/lib/seo/structured-data'
 import { parseShopLocation, validateShopLocation } from '@/lib/utils/urls'
+import { deriveShopType, isTourPubliclyEligible } from '@/lib/tours'
 
 // Enable on-demand ISR for dynamic shop routes (24h revalidation) instead of per-request dynamic rendering
 export const dynamic = 'force-static'
@@ -72,6 +73,9 @@ export async function generateMetadata({ params }: ShopPageProps): Promise<Metad
     }
     
     const location = `${shop.cities?.name}, ${shop.cities?.provinces?.name || ''}, ${shop.cities?.provinces?.countries?.name || ''}`.replace(/,\s*,/g, ',').replace(/,$/, '')
+    const eligibleTours = (shop.tours || []).filter((tour) => isTourPubliclyEligible(tour))
+    const fleetCount = Array.isArray(shop.motorcycle_rentals) ? shop.motorcycle_rentals.length : 0
+    const shopType = deriveShopType(fleetCount, eligibleTours.length)
 
     const seoConfig = generateShopSEO({
       id: shop.id,
@@ -81,6 +85,8 @@ export async function generateMetadata({ params }: ShopPageProps): Promise<Metad
       country: shop.cities?.provinces?.countries?.name || undefined,
       description: shop.business_description || undefined,
       rating: shop.rating || undefined,
+      shopType,
+      tourCount: eligibleTours.length,
     })
 
     return generateSEOMetadata({
@@ -200,16 +206,16 @@ export default async function ShopPage({ params }: ShopPageProps) {
       serviceLocations: shop.rental_shop_service_locations?.map(loc => loc.location_name).filter(Boolean),
     })
 
-    // Generate tour schemas if tours are available
-    const tourSchemas = shop.rental_shop_tours?.map(tour => 
-      generateTourSchema([{
-        name: tour.name,
-        durationText: tour.duration_text || undefined,
-        distanceKm: tour.distance_km || undefined,
-        priceText: tour.price_text || undefined,
-        currency: tour.currency || undefined,
-      }])
-    ).flat() || []
+    // Generate tour schemas if eligible tours are available
+    const eligibleTours = (shop.tours || []).filter((tour) => isTourPubliclyEligible(tour))
+    const shopPath = `/shop/${country}/${city}/${slug}`
+    const tourSchemas =
+      eligibleTours.length > 0
+        ? generateTourSchema(eligibleTours, {
+            shopName: shop.provider_name,
+            shopUrl: shopPath,
+          })
+        : []
 
     // Generate enhanced motorcycle schemas for all motorcycles offered by this shop
     const motorcycleSchemas = generateShopMotorcycleSchemas(shop)
