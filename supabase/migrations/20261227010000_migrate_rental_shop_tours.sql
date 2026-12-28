@@ -112,8 +112,24 @@ BEGIN
          OR NULLIF(btrim(COALESCE(canon.price_text, '')), '') IS DISTINCT FROM
            NULLIF(btrim(COALESCE(dup.price_text, '')), '')
          OR canon.distance_km IS DISTINCT FROM dup.distance_km
-         OR NULLIF(upper(btrim(COALESCE(canon.currency, ''))), '') IS DISTINCT FROM
-           NULLIF(upper(btrim(COALESCE(dup.currency, ''))), '')
+         OR (CASE upper(btrim(COALESCE(canon.currency, '')))
+               WHEN '€' THEN 'EUR'
+               WHEN '$' THEN 'USD'
+               WHEN 'US$' THEN 'USD'
+               WHEN '฿' THEN 'THB'
+               WHEN '£' THEN 'GBP'
+               WHEN '₫' THEN 'VND'
+               ELSE NULLIF(upper(btrim(COALESCE(canon.currency, ''))), '')
+             END) IS DISTINCT FROM
+            (CASE upper(btrim(COALESCE(dup.currency, '')))
+               WHEN '€' THEN 'EUR'
+               WHEN '$' THEN 'USD'
+               WHEN 'US$' THEN 'USD'
+               WHEN '฿' THEN 'THB'
+               WHEN '£' THEN 'GBP'
+               WHEN '₫' THEN 'VND'
+               ELSE NULLIF(upper(btrim(COALESCE(dup.currency, ''))), '')
+             END)
        );
 
     IF v_gs_conflict_count > 0 THEN
@@ -137,8 +153,24 @@ BEGIN
             AND NULLIF(btrim(COALESCE(canon.price_text, '')), '') IS NOT DISTINCT FROM
                 NULLIF(btrim(COALESCE(dup.price_text, '')), '')
             AND canon.distance_km IS NOT DISTINCT FROM dup.distance_km
-            AND NULLIF(upper(btrim(COALESCE(canon.currency, ''))), '') IS NOT DISTINCT FROM
-                NULLIF(upper(btrim(COALESCE(dup.currency, ''))), '')
+            AND (CASE upper(btrim(COALESCE(canon.currency, '')))
+                   WHEN '€' THEN 'EUR'
+                   WHEN '$' THEN 'USD'
+                   WHEN 'US$' THEN 'USD'
+                   WHEN '฿' THEN 'THB'
+                   WHEN '£' THEN 'GBP'
+                   WHEN '₫' THEN 'VND'
+                   ELSE NULLIF(upper(btrim(COALESCE(canon.currency, ''))), '')
+                 END) IS NOT DISTINCT FROM
+                (CASE upper(btrim(COALESCE(dup.currency, '')))
+                   WHEN '€' THEN 'EUR'
+                   WHEN '$' THEN 'USD'
+                   WHEN 'US$' THEN 'USD'
+                   WHEN '฿' THEN 'THB'
+                   WHEN '£' THEN 'GBP'
+                   WHEN '₫' THEN 'VND'
+                   ELSE NULLIF(upper(btrim(COALESCE(dup.currency, ''))), '')
+                 END)
        );
 
     IF v_gs_exact_match_count > 50 THEN
@@ -173,8 +205,24 @@ BEGIN
             AND NULLIF(btrim(COALESCE(canon.price_text, '')), '') IS NOT DISTINCT FROM
                 NULLIF(btrim(COALESCE(dup.price_text, '')), '')
             AND canon.distance_km IS NOT DISTINCT FROM dup.distance_km
-            AND NULLIF(upper(btrim(COALESCE(canon.currency, ''))), '') IS NOT DISTINCT FROM
-                NULLIF(upper(btrim(COALESCE(dup.currency, ''))), '')
+            AND (CASE upper(btrim(COALESCE(canon.currency, '')))
+                   WHEN '€' THEN 'EUR'
+                   WHEN '$' THEN 'USD'
+                   WHEN 'US$' THEN 'USD'
+                   WHEN '฿' THEN 'THB'
+                   WHEN '£' THEN 'GBP'
+                   WHEN '₫' THEN 'VND'
+                   ELSE NULLIF(upper(btrim(COALESCE(canon.currency, ''))), '')
+                 END) IS NOT DISTINCT FROM
+                (CASE upper(btrim(COALESCE(dup.currency, '')))
+                   WHEN '€' THEN 'EUR'
+                   WHEN '$' THEN 'USD'
+                   WHEN 'US$' THEN 'USD'
+                   WHEN '฿' THEN 'THB'
+                   WHEN '£' THEN 'GBP'
+                   WHEN '₫' THEN 'VND'
+                   ELSE NULLIF(upper(btrim(COALESCE(dup.currency, ''))), '')
+                 END)
        );
     GET DIAGNOSTICS v_gs_deduped_count = ROW_COUNT;
 
