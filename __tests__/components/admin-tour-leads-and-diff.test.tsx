@@ -33,7 +33,12 @@ describe('Admin Tour Leads Inbox, Diff Viewer, and Shop Tours Query Optimization
   });
 
   describe('AdminTourLeadsPage pagination and deep-link selection', () => {
-    const makeLead = (id: string, name: string, tourName: string) => ({
+    const makeLead = (
+      id: string,
+      name: string,
+      tourName: string,
+      includeSimilarShops = false
+    ) => ({
       id,
       tour_id: '22222222-2222-4222-8222-222222222222',
       shop_id: '11111111-1111-4111-8111-111111111111',
@@ -47,6 +52,7 @@ describe('Admin Tour Leads Inbox, Diff Viewer, and Shop Tours Query Optimization
       status: 'new',
       source_page: '/shop/thailand/chiang-mai/chiang-mai-bikes',
       consented: true,
+      include_similar_shops: includeSimilarShops,
       ip_hash: 'hash',
       user_agent: null,
       admin_notes: null,
@@ -62,11 +68,11 @@ describe('Admin Tour Leads Inbox, Diff Viewer, and Shop Tours Query Optimization
       mockSearchParams = new URLSearchParams('lead=old-lead-999');
 
       const page1Leads = [
-        makeLead('lead-1', 'Alice Page1', 'Loop One'),
-        makeLead('lead-2', 'Bob Page1', 'Loop Two'),
+        makeLead('lead-1', 'Alice Page1', 'Loop One', true),
+        makeLead('lead-2', 'Bob Page1', 'Loop Two', false),
       ];
       const page2Leads = [makeLead('lead-51', 'Charlie Page2', 'Loop Fifty-One')];
-      const oldDeepLinkedLead = makeLead('old-lead-999', 'Older Deep Link Rider', 'Ancient Loop');
+      const oldDeepLinkedLead = makeLead('old-lead-999', 'Older Deep Link Rider', 'Ancient Loop', true);
 
       const fetchCalls: string[] = [];
       (global.fetch as jest.Mock) = jest.fn(async (url: string) => {
@@ -105,6 +111,9 @@ describe('Admin Tour Leads Inbox, Diff Viewer, and Shop Tours Query Optimization
       await waitFor(() => {
         expect(screen.getByText('Ancient Loop')).toBeInTheDocument();
         expect(screen.getByText('Older Deep Link Rider')).toBeInTheDocument();
+        expect(screen.getByText('Compare Similar Shops')).toBeInTheDocument();
+        expect(screen.getByText('Yes')).toBeInTheDocument();
+        expect(screen.getByText('Compare shops')).toBeInTheDocument();
       });
 
       const listFetchesBeforeSelect = fetchCalls.filter((u) =>

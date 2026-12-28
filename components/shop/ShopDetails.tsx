@@ -326,6 +326,8 @@ export default function ShopDetails({ shop, premium, shopReviews = [] }: ShopDet
             provider_name,
             phone,
             website,
+            cityName: cities?.name ?? null,
+            countryName: cities?.provinces?.countries?.name ?? null,
           }}
           motorcycles={motorcycle_rentals}
           tours={eligibleTours}

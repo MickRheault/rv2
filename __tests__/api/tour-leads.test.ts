@@ -179,6 +179,7 @@ describe('POST /api/tours/leads', () => {
 
     expect(submittedLeads).toHaveLength(1);
     expect(submittedLeads[0].tour_name_snapshot).toBe('Mae Hong Son Loop');
+    expect(submittedLeads[0].include_similar_shops).toBe(false);
     expect(submittedLeads[0].ip_hash).toMatch(/^[a-f0-9]{64}$/);
     expect(submittedLeads[0].ip_hash).not.toContain('198.51.100.77');
 
@@ -187,11 +188,28 @@ describe('POST /api/tours/leads', () => {
     expect(webhookUrl).toBe('https://discord.example.com/api/webhooks/test');
     expect(fetchOpts.body).toContain('Mae Hong Son Loop');
     expect(fetchOpts.body).toContain(`/admin/tours/leads?lead=${LEAD_ID}`);
+    expect(fetchOpts.body).toContain('No — this shop only');
 
     expect(leadUpdates).toContainEqual({
       payload: { notification_status: 'sent' },
       id: LEAD_ID,
     });
+  });
+
+  it('forwards include_similar_shops=true to submit_tour_lead RPC and Discord notification', async () => {
+    const { mock, submittedLeads } = buildMockSupabase();
+    (getSupabaseAdmin as jest.Mock).mockReturnValue(mock);
+
+    const res = await POST(
+      makeRequest(makeValidPayload({ include_similar_shops: true }), '198.51.100.78')
+    );
+    expect(res.status).toBe(201);
+    expect(submittedLeads).toHaveLength(1);
+    expect(submittedLeads[0].include_similar_shops).toBe(true);
+
+    const [, fetchOpts] = (global.fetch as jest.Mock).mock.calls[0];
+    expect(fetchOpts.body).toContain('Yes — check alternatives');
+    expect(fetchOpts.body).toContain('Compare alternatives');
   });
 
   it('fails open when Discord returns 500: marks notification_status=failed and still returns 201', async () => {

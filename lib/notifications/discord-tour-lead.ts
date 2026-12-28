@@ -10,6 +10,7 @@ export interface DiscordTourLeadNotificationInput {
   email: string;
   phone?: string | null;
   message?: string | null;
+  includeSimilarShops?: boolean;
 }
 
 const MAX_MESSAGE_EXCERPT = 400;
@@ -49,6 +50,12 @@ export async function notifyDiscordTourLead(
     fields.push({ name: 'Phone / WhatsApp', value: input.phone.trim(), inline: true });
   }
 
+  fields.push({
+    name: 'Compare Similar Shops',
+    value: input.includeSimilarShops ? 'Yes — check alternatives' : 'No — this shop only',
+    inline: true,
+  });
+
   if (messageExcerpt) {
     fields.push({ name: 'Message', value: messageExcerpt, inline: false });
   }
@@ -59,7 +66,10 @@ export async function notifyDiscordTourLead(
     inline: false,
   });
 
+  const riderLabel = input.riders === 1 ? '1 rider' : `${input.riders} riders`;
+  const compareSuffix = input.includeSimilarShops ? ' · Compare alternatives' : '';
   const payload = {
+    content: `New tour lead for **${input.shopName}** — ${input.tourName} (${riderLabel}, ${input.requestedDate})${compareSuffix}`,
     embeds: [
       {
         title: `New Tour Lead: ${input.tourName}`,

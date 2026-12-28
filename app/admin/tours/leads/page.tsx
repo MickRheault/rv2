@@ -317,6 +317,11 @@ function TourLeadsInboxContent() {
                             <Badge variant={STATUS_BADGE_VARIANT[lead.status]} size="sm">
                               {lead.status}
                             </Badge>
+                            {lead.include_similar_shops && (
+                              <Badge variant="info" size="sm">
+                                Compare shops
+                              </Badge>
+                            )}
                             <span className="font-semibold text-sm text-gray-900 truncate">
                               {lead.tour_name_snapshot}
                             </span>
@@ -384,6 +389,18 @@ function TourLeadsInboxContent() {
                   <div className="flex justify-between gap-2">
                     <dt className="text-gray-500">Riders</dt>
                     <dd className="text-gray-900">{selectedLead.riders}</dd>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <dt className="text-gray-500">Compare Similar Shops</dt>
+                    <dd className="text-gray-900">
+                      {selectedLead.include_similar_shops ? (
+                        <Badge variant="info" size="sm">
+                          Yes
+                        </Badge>
+                      ) : (
+                        <span className="text-gray-500">No</span>
+                      )}
+                    </dd>
                   </div>
                   <div className="flex justify-between gap-2">
                     <dt className="text-gray-500">Discord Ping</dt>

@@ -32,6 +32,8 @@ interface ShopProductTabsProps {
     provider_name: string;
     phone?: string | null;
     website?: string | null;
+    cityName?: string | null;
+    countryName?: string | null;
   };
   motorcycles: ShopMotorcycleListingItem[];
   tours: PublicShopTour[];
