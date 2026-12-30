@@ -180,4 +180,67 @@
 .animate-scale-in {
   animation: scale-in 0.2s ease-out;
 }
- 
+
+@keyframes badge-marquee {
+  0% { transform: translateX(0); }
+  100% { transform: translateX(-50%); }
+}
+
+.badge-marquee {
+  overflow: hidden;
+  mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent);
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent);
+}
+
+.badge-marquee-track {
+  display: flex;
+  width: max-content;
+  align-items: center;
+  animation: badge-marquee 60s linear infinite;
+}
+
+.badge-marquee-track:hover {
+  animation-play-state: paused;
+}
+
+.badge-marquee-group {
+  display: flex;
+  align-items: center;
+  gap: 2.5rem;
+  padding-right: 2.5rem;
+}
+
+.badge-marquee a {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.badge-marquee img {
+  display: block;
+  height: 40px;
+  width: auto;
+  max-width: none;
+}
+
+@media (max-width: 640px) {
+  .badge-marquee img {
+    height: 32px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .badge-marquee {
+    mask-image: none;
+    -webkit-mask-image: none;
+    overflow-x: auto;
+  }
+
+  .badge-marquee-track {
+    animation: none;
+  }
+
+  .badge-marquee-dup {
+    display: none;
+  }
+}

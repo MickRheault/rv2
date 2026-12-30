@@ -1,6 +1,7 @@
 import Link from 'next/link'
 import Image from 'next/image'
 import CookiePreferencesButton from '@/components/analytics/CookiePreferencesButton'
+import DirectoryBadges from './DirectoryBadges'
 
 export default function Footer() {
   const footerLinks = {
@@ -128,104 +129,7 @@ export default function Footer() {
           </div>
 
           {/* Directory Badges */}
-          <div className="mt-6 flex flex-wrap items-center justify-center gap-6">
-            <a href="https://twelve.tools" target="_blank" rel="noopener noreferrer">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src="https://twelve.tools/badge0-white.svg"
-                alt="Featured on Twelve Tools"
-                width={148}
-                height={40}
-              />
-            </a>
-            <a
-              href="https://yo.directory"
-              target="_blank"
-              rel="dofollow noopener"
-              style={{ display: 'inline-block', textDecoration: 'none' }}
-            >
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src="https://assets.yo.directory/badges/yo-directory-featured-dark.svg"
-                alt="Featured on Yo.directory"
-                width={260}
-                height={94}
-                style={{
-                  display: 'block',
-                  width: '260px',
-                  maxWidth: '100%',
-                  height: 'auto',
-                  border: 0,
-                  outline: 'none',
-                  textDecoration: 'none',
-                }}
-              />
-            </a>
-            <a href="https://curlship.com" target="_blank" rel="noopener noreferrer">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src="https://curlship.com/badge.svg"
-                alt="Listed on CurlShip"
-                width={120}
-                height={20}
-              />
-            </a>
-            <a
-              href="https://thesaasdir.com/product/global-moto-rentals?ref=badge"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src="https://thesaasdir.com/badge/global-moto-rentals.svg"
-                alt="Featured on TheSaaSDir"
-                width={160}
-                height={44}
-              />
-            </a>
-            <a
-              href="https://saaslineup.com/product/global-moto-rentals?ref=badge"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src="https://saaslineup.com/badge/global-moto-rentals.svg"
-                alt="Featured on SaaSLineup"
-                width={160}
-                height={44}
-              />
-            </a>
-            <a
-              className="hypestar-badge hypestar-badge--auto"
-              data-hypestar-theme="auto"
-              href="https://hypestar.org/?utm_source=supporter_badge&utm_medium=referral&utm_campaign=hype_star_badge"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                className="hypestar-badge__image"
-                src="https://hypestar.org/badges/support-hype-star-auto-v2.svg"
-                alt="Verified"
-                width={140}
-                height={24}
-              />
-            </a>
-            <a
-              href="https://neeed.directory/products/global-moto-rentals?utm_source=global-moto-rentals"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src="https://neeed.directory/badges/neeed-badge-light.svg"
-                alt="Featured on neeed.directory"
-                width={152}
-                height={48}
-              />
-            </a>
-          </div>
+          <DirectoryBadges />
         </div>
       </div>
     </footer>
