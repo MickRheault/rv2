@@ -5318,10 +5318,12 @@ export class ChangeProposalService {
             ? (Array.isArray(rawConditionsDiff.added) ? rawConditionsDiff.added : [])
                 .map((entry: unknown) => normalizeShopConditionEntry(entry))
                 .filter(
-                  (entry): entry is { value: string; conditionTypeId: string | null } =>
+                  (
+                    entry: { value: string; conditionTypeId: string | null } | null
+                  ): entry is { value: string; conditionTypeId: string | null } =>
                     entry !== null
                 )
-                .map((entry) => ({
+                .map((entry: { value: string; conditionTypeId: string | null }) => ({
                   value: entry.value,
                   conditionTypeId:
                     entry.conditionTypeId ||
