@@ -380,7 +380,7 @@ describe('Approval Safety, Apply-Time Revalidation, Cross-Run Candidates & Admin
     expect(pcxBike.year).toBe(2025);
   });
 
-  it('G: tracks cross-run candidate lifecycle (partial absence, complete_catalog_absence, ready_for_proposal -> reject revert -> apply failure revert -> resolved_applied) and blocks ambiguous auto-merge', async () => {
+  it('G: tracks cross-run candidate lifecycle (partial absence, complete-run auto_superseded close, admin reopen, ready_for_proposal -> reject revert -> apply failure revert -> resolved_applied) and blocks ambiguous auto-merge', async () => {
     // Run 1: Open BMW R 1250 GS unresolved candidate
     const run1 = await stageProposal(
       agentPostRequest({
@@ -431,7 +431,7 @@ describe('Approval Safety, Apply-Time Revalidation, Cross-Run Candidates & Admin
     const bmwCandidateId = state.unresolved_candidates[0].id;
     expect(state.unresolved_candidates[0].state).toBe('open');
 
-    // Run 2: Partial crawl omitting BMW -> candidate stays open without complete_catalog_absence
+    // Run 2: Partial crawl omitting BMW -> candidate stays open without auto_superseded
     const run2 = await stageProposal(
       agentPostRequest({
         shopId: RIDE_ON_SHOP_ID,
@@ -467,10 +467,10 @@ describe('Approval Safety, Apply-Time Revalidation, Cross-Run Candidates & Admin
     expect(run2.status).toBe(201);
     expect(state.unresolved_candidates[0].state).toBe('open');
     expect(
-      state.unresolved_candidate_events.some((e) => e.event_type === 'complete_catalog_absence')
+      state.unresolved_candidate_events.some((e) => e.event_type === 'auto_superseded')
     ).toBe(false);
 
-    // Run 3: Complete crawl omitting BMW -> records complete_catalog_absence and keeps BMW open & reconciliation_status = 'unresolved'
+    // Run 3: Complete crawl omitting BMW in same scope -> auto-closes BMW to 'excluded' with system 'auto_superseded' event & reconciliationStatus = 'complete' (#298)
     const run3 = await stageProposal(
       agentPostRequest({
         shopId: RIDE_ON_SHOP_ID,
@@ -505,11 +505,31 @@ describe('Approval Safety, Apply-Time Revalidation, Cross-Run Candidates & Admin
     );
     expect(run3.status).toBe(201);
     const run3Body = await run3.json();
-    expect(run3Body.reconciliationStatus).toBe('unresolved');
-    expect(state.unresolved_candidates[0].state).toBe('open');
+    expect(run3Body.reconciliationStatus).toBe('complete');
+    expect(state.unresolved_candidates[0].state).toBe('excluded');
+    expect(state.unresolved_candidates[0].resolution_reason).toBe(
+      'Not re-detected by complete run run-lifecycle-3'
+    );
     expect(
-      state.unresolved_candidate_events.some((e) => e.event_type === 'complete_catalog_absence')
+      state.unresolved_candidate_events.some(
+        (e) =>
+          e.event_type === 'auto_superseded' &&
+          e.actor_type === 'system' &&
+          e.agent_run_id === 'run-lifecycle-3'
+      )
     ).toBe(true);
+
+    // Admin reopens BMW candidate so Run 4/5 can continue testing open -> ready_for_proposal -> reject/apply-failure -> resolved_applied
+    const reopenForRun4 = await patchUnresolvedCandidate(
+      adminCandidatePatchRequest(bmwCandidateId, {
+        action: 'reopen',
+        reason: 'BMW reappeared on catalog; reopen for verified addition',
+        expectedVersion: state.unresolved_candidates[0].version,
+      }),
+      { params: Promise.resolve({ id: bmwCandidateId }) }
+    );
+    expect(reopenForRun4.status).toBe(200);
+    expect(state.unresolved_candidates[0].state).toBe('open');
 
     // Run 4: Verified BMW addition staged -> open -> ready_for_proposal; then admin rejects -> reverts to open!
     const buildVerifiedBmwPayload = (runId: string) => ({

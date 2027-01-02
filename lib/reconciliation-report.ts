@@ -2029,6 +2029,8 @@ export interface CandidateStagingOperation {
   evidence?: ReconciliationEvidenceRecord[] | null;
   linkedClientItemId?: string | null;
   clearLinkedItem?: boolean;
+  resolutionReason?: string | null;
+  actorType?: 'agent' | 'admin' | 'system';
   eventType: string;
   reason?: string | null;
 }
@@ -2063,6 +2065,9 @@ export function planCandidateOperations(params: {
   coverage: ReconciliationCoverage;
   sourceUrl: string;
   validationErrorCtor: new (msg: string) => Error;
+  scope?: ReconciliationScope | null;
+  proposalScopesById?: Map<string, any> | Record<string, any>;
+  agentRunId?: string | null;
 }): {
   operations: CandidateStagingOperation[];
   remainingOpenOrPendingCount: number;
@@ -2398,39 +2403,133 @@ export function planCandidateOperations(params: {
     }
   }
 
-  // Complete-catalog absence rule (Section 7):
-  // On complete-coverage crawls, prior open candidates absent from entries[] receive a
-  // complete_catalog_absence observation event and remain 'open' awaiting explicit disposition.
+  // Auto-close stale open candidates (Issue #298):
+  // On complete-coverage crawls (status === 'complete' && discoveryComplete === true),
+  // existing 'open' candidates in the matching scope that were not referenced by the
+  // new report (by candidateId, resolved_motorcycle_id/existingMotorcycleId, or
+  // identity key) are automatically closed as 'excluded' with an 'auto_superseded'
+  // system audit event.
   if (params.coverage.status === 'complete' && params.coverage.discoveryComplete) {
+    const isComparableScope = (rawScope: any): boolean =>
+      Boolean(
+        rawScope &&
+          typeof rawScope === 'object' &&
+          !Array.isArray(rawScope) &&
+          typeof rawScope.branch === 'string' &&
+          rawScope.branch.trim().length > 0 &&
+          Array.isArray(rawScope.services) &&
+          rawScope.services.length > 0
+      );
+
+    const reportScope = params.scope ?? null;
+    const reportScopeKey = isComparableScope(reportScope)
+      ? normalizeScopeForComparison(reportScope)
+      : '';
+
+    const getProposalScope = (proposalId: string): any => {
+      if (!params.proposalScopesById) return undefined;
+      if (params.proposalScopesById instanceof Map) {
+        return params.proposalScopesById.get(proposalId);
+      }
+      return Object.prototype.hasOwnProperty.call(params.proposalScopesById, proposalId)
+        ? params.proposalScopesById[proposalId]
+        : undefined;
+    };
+
+    const isCandidateInAutoCloseScope = (cand: any): boolean => {
+      if (!reportScope || !reportScopeKey) {
+        return false;
+      }
+      const latestProposalId =
+        typeof cand.latest_proposal_id === 'string' && cand.latest_proposal_id.trim().length > 0
+          ? cand.latest_proposal_id.trim()
+          : null;
+      if (!latestProposalId) {
+        return reportScope.catalogType === 'global_catalog';
+      }
+      const candidateScope = getProposalScope(latestProposalId);
+      if (!isComparableScope(candidateScope)) {
+        return false;
+      }
+      const candidateScopeKey = normalizeScopeForComparison(candidateScope);
+      return candidateScopeKey !== '' && candidateScopeKey === reportScopeKey;
+    };
+
+    const referencedCandidateIds = new Set<string>();
+    const referencedMotorcycleIds = new Set<string>();
+    const referencedIdentityKeys = new Set<string>();
+    for (const entry of params.entries) {
+      if (entry.candidateId) {
+        referencedCandidateIds.add(entry.candidateId);
+      }
+      if (entry.existingMotorcycleId) {
+        referencedMotorcycleIds.add(entry.existingMotorcycleId);
+      }
+      referencedIdentityKeys.add(
+        buildCandidateIdentityKey({
+          brand: entry.brandName,
+          model: entry.modelName,
+          year: entry.year,
+          yearTo: entry.yearTo,
+          variantLabel: entry.variantLabel,
+        })
+      );
+    }
+
+    const trimmedRunId =
+      typeof params.agentRunId === 'string' && params.agentRunId.trim().length > 0
+        ? params.agentRunId.trim()
+        : null;
+    const closeReason = trimmedRunId
+      ? `Not re-detected by complete run ${trimmedRunId}`
+      : 'Not re-detected by complete run';
+
     for (const cand of params.existingCandidates) {
-      if (cand.state === 'open' && !touchedCandidateIds.has(cand.id)) {
-        touchedCandidateIds.add(cand.id);
-        const absenceEvidence: ReconciliationEvidenceRecord[] = [
-          {
-            sourceUrl: params.sourceUrl,
-            snippet: 'Absent from complete catalog crawl; explicit disposition required.',
-            kind: 'complete_catalog_absence',
-            linkedUrl: null,
-            observedAt: null,
-            contentHash: null,
-          },
-        ];
-        operations.push({
-          mode: 'update',
-          candidateId: cand.id,
-          brandName: cand.brand_name,
-          modelName: cand.model_name,
+      if (cand.state !== 'open') continue;
+      if (touchedCandidateIds.has(cand.id) || referencedCandidateIds.has(cand.id)) continue;
+      if (
+        cand.resolved_motorcycle_id &&
+        referencedMotorcycleIds.has(cand.resolved_motorcycle_id)
+      ) {
+        continue;
+      }
+      const candIdentityKey =
+        (typeof cand.identity_key === 'string' && cand.identity_key.trim().length > 0
+          ? cand.identity_key
+          : null) ||
+        buildCandidateIdentityKey({
+          brand: cand.brand_name || '',
+          model: cand.model_name || '',
           year: cand.year ?? null,
           yearTo: cand.year_to ?? null,
           variantLabel: cand.variant_label ?? null,
-          previousState: 'open',
-          newState: 'open',
-          evidence: absenceEvidence,
-          eventType: 'complete_catalog_absence',
-          reason: 'Candidate absent from complete catalog crawl; explicit disposition required.',
         });
-        projectedStateByCandidateId.set(cand.id, 'open');
+      if (referencedIdentityKeys.has(candIdentityKey)) {
+        continue;
       }
+      if (!isCandidateInAutoCloseScope(cand)) {
+        continue;
+      }
+
+      touchedCandidateIds.add(cand.id);
+      operations.push({
+        mode: 'update',
+        candidateId: cand.id,
+        brandName: cand.brand_name,
+        modelName: cand.model_name,
+        year: cand.year ?? null,
+        yearTo: cand.year_to ?? null,
+        variantLabel: cand.variant_label ?? null,
+        previousState: 'open',
+        newState: 'excluded',
+        flaggedForReview: false,
+        clearLinkedItem: true,
+        resolutionReason: closeReason,
+        actorType: 'system',
+        eventType: 'auto_superseded',
+        reason: closeReason,
+      });
+      projectedStateByCandidateId.set(cand.id, 'excluded');
     }
   }
 
