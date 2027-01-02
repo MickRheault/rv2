@@ -979,6 +979,134 @@ describe('Change Proposal Application & Geodata Protection', () => {
       expect(deletedConditions).toContain('Old condition');
     });
 
+    it('applies structured shop condition entries ({ condition_type_id, name, notes }) instead of crashing on toLowerCase', async () => {
+      const proposalData = {
+        id: 'prop-shop-structured',
+        shop_id: 'shop-uuid-1',
+        status: 'pending',
+      };
+
+      const shopItem = {
+        id: 'item-shop-structured-1',
+        proposal_id: 'prop-shop-structured',
+        entity_type: 'rental_shop',
+        action: 'update',
+        entity_id: 'shop-uuid-1',
+        brand_name: 'Shop Profile',
+        model_name: 'General Information & Policies',
+        proposed_data: {
+          conditions: [
+            {
+              name: 'Security Deposit Required',
+              notes: 'true',
+              condition_type_id: 'type-deposit-uuid',
+            },
+            {
+              name: 'Damage Policy',
+              notes: 'Renter pays for damage',
+              condition_type_id: 'type-damage-uuid',
+            },
+            {
+              name: 'Driver License',
+              notes: 'Valid driving license required',
+              condition_type_id: 'type-license-uuid',
+            },
+          ],
+        },
+        diff_summary: {
+          'Security Deposit Required': { old: 'true', new: 'true' },
+          'Damage Policy': { old: 'Customer pays', new: 'Renter pays for damage' },
+        },
+        original_data: { conditions: ['true', 'Customer pays'] },
+        status: 'pending',
+      };
+
+      const insertedConditions: any[] = [];
+      const deletedConditions: any[] = [];
+
+      const mockSupabase = {
+        from: jest.fn().mockImplementation((table: string) => {
+          if (table === 'change_proposals') {
+            return {
+              select: jest.fn().mockReturnValue({
+                eq: jest.fn().mockReturnValue({
+                  single: jest.fn().mockResolvedValue({ data: proposalData, error: null }),
+                }),
+              }),
+              update: jest.fn().mockReturnValue({
+                eq: jest.fn().mockResolvedValue({ error: null }),
+              }),
+            };
+          }
+          if (table === 'change_proposal_items') {
+            return {
+              select: jest.fn().mockReturnValue({
+                eq: jest.fn().mockResolvedValue({ data: [shopItem], error: null }),
+              }),
+              update: jest.fn().mockReturnValue({
+                eq: jest.fn().mockResolvedValue({ error: null }),
+              }),
+            };
+          }
+          if (table === 'rental_shops') {
+            return {
+              update: jest.fn().mockReturnValue({
+                eq: jest.fn().mockResolvedValue({ error: null }),
+              }),
+            };
+          }
+          if (table === 'rental_shop_conditions') {
+            return {
+              insert: jest.fn().mockImplementation((rows) => {
+                insertedConditions.push(...rows);
+                return Promise.resolve({ error: null });
+              }),
+              delete: jest.fn().mockReturnValue({
+                eq: jest.fn().mockReturnValue({
+                  in: jest.fn().mockImplementation((_col, vals) => {
+                    deletedConditions.push(...vals);
+                    return Promise.resolve({ error: null });
+                  }),
+                }),
+              }),
+            };
+          }
+          return {
+            select: jest.fn().mockReturnThis(),
+            insert: jest.fn().mockResolvedValue({ error: null }),
+            update: jest.fn().mockReturnThis(),
+            delete: jest.fn().mockReturnThis(),
+            eq: jest.fn().mockReturnThis(),
+          };
+        }),
+      };
+
+      (getSupabaseAdmin as jest.Mock).mockReturnValue(mockSupabase);
+
+      const result = await ChangeProposalService.apply('prop-shop-structured', [
+        'item-shop-structured-1',
+      ]);
+
+      expect(result.success).toBe(true);
+      expect(result.appliedCount).toBe(1);
+      expect(deletedConditions).toEqual(['Customer pays']);
+      expect(insertedConditions).toEqual(
+        expect.arrayContaining([
+          {
+            shop_id: 'shop-uuid-1',
+            condition_type_id: 'type-damage-uuid',
+            condition_value: 'Renter pays for damage',
+          },
+          {
+            shop_id: 'shop-uuid-1',
+            condition_type_id: 'type-license-uuid',
+            condition_value: 'Valid driving license required',
+          },
+        ])
+      );
+      expect(insertedConditions).toHaveLength(2);
+    });
+
     it('assigns distinct condition_type_ids when multiple conditions are applied to prevent unique constraint collisions', async () => {
       const proposalData = {
         id: 'prop-shop-multi',
