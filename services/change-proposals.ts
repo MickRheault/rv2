@@ -1101,6 +1101,43 @@ function normalizeProposedShopProfile(rawShop?: Record<string, any> | null) {
 }
 
 /**
+ * Normalizes one proposed rental_shop condition entry into its stored
+ * condition_value text plus an optional explicit condition_type_id.
+ * Accepts legacy plain strings and structured entries
+ * ({ condition_type_id, name, notes } / { condition_value, ... }).
+ */
+export function normalizeShopConditionEntry(
+  entry: unknown
+): { value: string; conditionTypeId: string | null } | null {
+  if (typeof entry === 'string') {
+    const value = entry.trim();
+    return value ? { value, conditionTypeId: null } : null;
+  }
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+    return null;
+  }
+  const record = entry as Record<string, any>;
+  const candidates = [
+    record.condition_value,
+    record.conditionValue,
+    record.notes,
+    record.value,
+    record.text,
+    record.name,
+  ];
+  let value = '';
+  for (const candidate of candidates) {
+    if (typeof candidate === 'string' && candidate.trim().length > 0) {
+      value = candidate.trim();
+      break;
+    }
+  }
+  if (!value) return null;
+  const explicitTypeId = getExplicitConditionTypeId(record);
+  return { value, conditionTypeId: explicitTypeId || null };
+}
+
+/**
  * Inserts rental rate tiers for a motorcycle, using provided fallback currency.
  * Defensively supports crawler and MCP aliases:
  * ratePerDay / dailyRate / rate_per_day, minDays / min_days, maxDays / max_days
@@ -5252,40 +5289,94 @@ export class ChangeProposalService {
             .in('inclusion_text', inclusionsDiff.removed);
         }
 
-        const origConditions: string[] = Array.isArray(originalShop.conditions)
+        const origConditions: string[] = (Array.isArray(originalShop.conditions)
           ? originalShop.conditions
-          : [];
-        const conditionsDiff =
-          diffSummary?.conditions ||
-          (Array.isArray(normalizedShop.conditions)
-            ? {
-                added: normalizedShop.conditions.filter((x: string) => !origConditions.includes(x)),
-                removed: origConditions.filter((x: string) => !normalizedShop.conditions.includes(x)),
-              }
-            : null);
+          : []
+        )
+          .map((entry: unknown) => normalizeShopConditionEntry(entry)?.value || '')
+          .filter((value: string) => value.length > 0);
+        const proposedConditionEntries = Array.isArray(normalizedShop.conditions)
+          ? normalizedShop.conditions
+              .map((entry: unknown) => normalizeShopConditionEntry(entry))
+              .filter(
+                (entry): entry is { value: string; conditionTypeId: string | null } => entry !== null
+              )
+          : null;
+        const proposedConditionValueByEntry = new Map(
+          (proposedConditionEntries || []).map((entry) => [entry.value, entry])
+        );
+        const proposedConditionValues = (proposedConditionEntries || []).map((entry) => entry.value);
+        const rawConditionsDiff = diffSummary?.conditions;
+        const hasExplicitConditionsDiff =
+          rawConditionsDiff &&
+          (Array.isArray(rawConditionsDiff.added) || Array.isArray(rawConditionsDiff.removed));
 
-        if (conditionsDiff?.added && Array.isArray(conditionsDiff.added) && conditionsDiff.added.length > 0) {
+        // Structured shop condition entries ({ condition_type_id, name, notes }) carry an
+        // explicit condition_type_id; legacy entries are plain strings resolved by text.
+        const conditionAdditions: Array<{ value: string; conditionTypeId: string | null }> =
+          hasExplicitConditionsDiff
+            ? (Array.isArray(rawConditionsDiff.added) ? rawConditionsDiff.added : [])
+                .map((entry: unknown) => normalizeShopConditionEntry(entry))
+                .filter(
+                  (
+                    entry: { value: string; conditionTypeId: string | null } | null
+                  ): entry is { value: string; conditionTypeId: string | null } =>
+                    entry !== null
+                )
+                .map((entry: { value: string; conditionTypeId: string | null }) => ({
+                  value: entry.value,
+                  conditionTypeId:
+                    entry.conditionTypeId ||
+                    proposedConditionValueByEntry.get(entry.value)?.conditionTypeId ||
+                    null,
+                }))
+            : (proposedConditionEntries || []).filter(
+                (entry) => !origConditions.includes(entry.value)
+              );
+        const conditionRemovals: string[] = hasExplicitConditionsDiff
+          ? (Array.isArray(rawConditionsDiff.removed) ? rawConditionsDiff.removed : [])
+              .map((entry: unknown) => normalizeShopConditionEntry(entry)?.value)
+              .filter((value: string | undefined): value is string => Boolean(value))
+          : proposedConditionEntries
+          ? origConditions.filter((value) => !proposedConditionValues.includes(value))
+          : [];
+
+        // Delete first so a condition whose value changed can reuse its condition_type_id
+        // without tripping the unique (shop_id, condition_type_id) constraint on insert.
+        const removedConditionValues = Array.from(new Set(conditionRemovals));
+        if (removedConditionValues.length > 0) {
+          await (supabase.from('rental_shop_conditions') as any)
+            .delete()
+            .eq('shop_id', proposal.shop_id)
+            .in('condition_value', removedConditionValues);
+        }
+
+        if (conditionAdditions.length > 0) {
           const assignedTypeIds = new Set<string>();
           const inserts = [];
-          for (const val of conditionsDiff.added) {
-            const conditionTypeId = await resolveConditionTypeId(supabase, proposal.shop_id, val, assignedTypeIds);
-            if (conditionTypeId) {
+          const seenTypeIds = new Set<string>();
+          for (const addition of conditionAdditions) {
+            const conditionTypeId =
+              addition.conditionTypeId ||
+              (await resolveConditionTypeId(
+                supabase,
+                proposal.shop_id,
+                addition.value,
+                assignedTypeIds
+              ));
+            if (conditionTypeId && !seenTypeIds.has(conditionTypeId)) {
+              seenTypeIds.add(conditionTypeId);
+              assignedTypeIds.add(conditionTypeId);
               inserts.push({
                 shop_id: proposal.shop_id,
                 condition_type_id: conditionTypeId,
-                condition_value: val,
+                condition_value: addition.value,
               });
             }
           }
           if (inserts.length > 0) {
             await (supabase.from('rental_shop_conditions') as any).insert(inserts);
           }
-        }
-        if (conditionsDiff?.removed && Array.isArray(conditionsDiff.removed) && conditionsDiff.removed.length > 0) {
-          await (supabase.from('rental_shop_conditions') as any)
-            .delete()
-            .eq('shop_id', proposal.shop_id)
-            .in('condition_value', conditionsDiff.removed);
         }
 
         appliedCount++;
