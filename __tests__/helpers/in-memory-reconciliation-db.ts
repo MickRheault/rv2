@@ -1020,6 +1020,9 @@ export function createInMemorySupabaseClient(
             } else if (op.clearLinkedItem) {
               target.linked_proposal_item_id = null;
             }
+            if (op.resolutionReason !== undefined) {
+              target.resolution_reason = op.resolutionReason;
+            }
             target.version = (target.version || 1) + 1;
             target.updated_at = now;
           }
@@ -1033,7 +1036,7 @@ export function createInMemorySupabaseClient(
             candidate_id: candId,
             shop_id: p.shopId,
             event_type: op.eventType,
-            actor_type: 'agent',
+            actor_type: op.actorType || 'agent',
             actor_id: null,
             agent_run_id: p.agentRunId,
             proposal_id: proposalId,

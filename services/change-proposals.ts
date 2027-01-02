@@ -914,7 +914,7 @@ async function revertReadyCandidateOnRejection(params: {
   return { reverted: true, revertedVersion };
 }
 
-async function computeShopProposalReconciliationStatus(
+export async function computeShopProposalReconciliationStatus(
   supabase: any,
   proposal: {
     id: string;
@@ -2710,26 +2710,42 @@ export class ChangeProposalService {
     );
     const existingCandidates = existingCandidatesRes?.data || [];
 
-    // Determine prior pending proposals for the same (shopId, scope) to supersede BEFORE planning candidates
+    // Determine prior pending proposals for the same (shopId, scope) to supersede BEFORE planning candidates,
+    // and load scopes for all existing candidates' latest_proposal_id so complete runs can auto-close stale same-scope candidates.
     const priorPendingIds = (shopProposalsRes?.data || [])
       .filter((p: any) => p.status === 'pending' && p.agent_run_id !== agentRunId)
       .map((p: any) => p.id as string);
-    let supersededProposalIds: string[] = [];
-    if (priorPendingIds.length > 0) {
-      const { data: priorReports } = await (supabase
+    const candidateProposalIds = existingCandidates
+      .map((c: any) => c.latest_proposal_id)
+      .filter((id: unknown): id is string => typeof id === 'string' && id.length > 0);
+    const scopeLookupProposalIds = Array.from(
+      new Set<string>([...priorPendingIds, ...candidateProposalIds])
+    );
+
+    const proposalScopesById = new Map<string, any>();
+    if (scopeLookupProposalIds.length > 0) {
+      const { data: priorReports, error: priorReportsErr } = await (supabase
         .from('reconciliation_reports') as any)
         .select('proposal_id, scope')
-        .in('proposal_id', priorPendingIds);
-      const targetScopeKey = normalizeScopeForComparison(validatedReport.scope);
-      const reportByProposalId = new Map<string, any>(
-        (priorReports || []).map((r: any) => [r.proposal_id, r])
-      );
-      supersededProposalIds = priorPendingIds.filter((pid: string) => {
-        const rep = reportByProposalId.get(pid);
-        if (!rep) return false;
-        return normalizeScopeForComparison(rep.scope) === targetScopeKey;
-      });
+        .in('proposal_id', scopeLookupProposalIds);
+      if (priorReportsErr) {
+        throw new Error(
+          `Failed to load prior reconciliation report scopes: ${priorReportsErr.message}`
+        );
+      }
+      for (const rep of priorReports || []) {
+        if (rep?.proposal_id && rep.scope !== undefined && rep.scope !== null) {
+          proposalScopesById.set(rep.proposal_id, rep.scope);
+        }
+      }
     }
+
+    const targetScopeKey = normalizeScopeForComparison(validatedReport.scope);
+    const supersededProposalIds = priorPendingIds.filter((pid: string) => {
+      const repScope = proposalScopesById.get(pid);
+      if (!repScope) return false;
+      return normalizeScopeForComparison(repScope) === targetScopeKey;
+    });
 
     const supersededSet = new Set<string>(supersededProposalIds);
     const effectiveExistingCandidates = existingCandidates.map((c: any) =>
@@ -2745,6 +2761,9 @@ export class ChangeProposalService {
       coverage: validatedReport.coverage,
       sourceUrl,
       validationErrorCtor: ProposalItemValidationError,
+      scope: validatedReport.scope,
+      proposalScopesById,
+      agentRunId,
     });
 
     const accountedExistingBikeIds = new Set<string>(

@@ -62,6 +62,26 @@ describe('Reconciliation Reports Migration & Public Isolation Contract', () => {
     expect(sql).toMatch(
       /GRANT EXECUTE ON FUNCTION public\.stage_change_proposal_with_report\(JSONB\) TO service_role/
     );
+
+    const autoCloseMigrationPath = path.join(
+      process.cwd(),
+      'supabase',
+      'migrations',
+      '20261229000000_staging_rpc_candidate_auto_close.sql'
+    );
+    expect(fs.existsSync(autoCloseMigrationPath)).toBe(true);
+    const autoCloseSql = fs.readFileSync(autoCloseMigrationPath, 'utf8');
+    expect(autoCloseSql).toMatch(/CREATE OR REPLACE FUNCTION public\.stage_change_proposal_with_report\s*\(/);
+    expect(autoCloseSql).toMatch(/SECURITY DEFINER/);
+    expect(autoCloseSql).toMatch(/SET search_path = public/);
+    expect(autoCloseSql).toContain("v_cand_op ? 'resolutionReason'");
+    expect(autoCloseSql).toContain("v_cand_op->>'actorType'");
+    expect(autoCloseSql).toMatch(
+      /REVOKE EXECUTE ON FUNCTION public\.stage_change_proposal_with_report\(JSONB\) FROM PUBLIC, anon, authenticated/
+    );
+    expect(autoCloseSql).toMatch(
+      /GRANT EXECUTE ON FUNCTION public\.stage_change_proposal_with_report\(JSONB\) TO service_role/
+    );
   });
 
   it('keeps public shop, motorcycle, v1 API, and MCP read paths completely isolated from private report and candidate tables', () => {
